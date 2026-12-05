@@ -1,0 +1,33 @@
+{
+  "name": "Pixel Crab (example pack)",
+  "autoFlip": true,
+  "facing": "right",
+  "pixelated": true,
+  "states": {
+    "idle": {
+      "file": "idle.png",
+      "frames": 4,
+      "fps": 2
+    },
+    "walk": {
+      "file": "walk.png",
+      "frames": 2,
+      "fps": 8
+    },
+    "waiting": {
+      "file": "waiting.png",
+      "frames": 2,
+      "fps": 4
+    },
+    "done": {
+      "file": "done.png",
+      "frames": 2,
+      "fps": 6
+    },
+    "error": {
+      "file": "error.png",
+      "frames": 2,
+      "fps": 3
+    }
+  }
+}

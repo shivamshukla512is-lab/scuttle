@@ -1,0 +1,242 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Mascot, BOX } from "./mascot/Mascot";
+import { HudCard } from "./components/HudCard";
+import type { Layout, LiveDto, MascotPack, MascotState, PendingApproval, Settings, Walk } from "./types";
+
+const CARD_W = 360;
+const DRAG_THRESHOLD = 4;
+
+/** Running inside Tauri, or just `npm run dev` in a browser (for UI work)? */
+const IN_TAURI = "__TAURI_INTERNALS__" in window;
+
+// Used by the debug "+ approval" button, and as sample data in the browser preview.
+const FAKE_APPROVAL: PendingApproval = { tool: "Bash", detail: "npm run build && npm test", approvalId: null };
+const PREVIEW_LIVE: LiveDto = {
+  connected: true,
+  serverOk: true,
+  serverError: null,
+  claudeFound: true,
+  sessionCount: 1,
+  session: {
+    id: "preview", project: "scuttle", state: "working", model: "Opus 5.5", effort: "medium",
+    contextUsed: 163_000, contextMax: 200_000, written: 83_000, costUsd: null, pending: null, hooked: true, updatedMs: 0,
+  },
+  statuslineSeen: true,
+  usage: { fiveHourUsed: 24, fiveHourResets: Date.now() / 1000 + 7200, sevenDayUsed: 61, sevenDayResets: Date.now() / 1000 + 3 * 86400 },
+};
+
+const COLLAPSED: Layout = {
+  expanded: false, growUp: true, growLeft: true,
+  crabX: 0, crabY: 0, cardX: 0, cardY: 0, cardW: 0, cardH: 0,
+};
+
+/** Browser-preview layout so the card can be designed without the Rust side. */
+function previewLayout(expanded: boolean, cardH: number): Layout {
+  return expanded
+    ? { expanded, growUp: true, growLeft: true, crabX: CARD_W - BOX, crabY: cardH + 6, cardX: 0, cardY: 0, cardW: CARD_W, cardH }
+    : COLLAPSED;
+}
+
+export default function App() {
+  const [layout, setLayout] = useState<Layout>(COLLAPSED);
+  const [settings, setSettings] = useState<Settings>({ autoPeek: true, activeMascot: "crab", debug: true, approvals: true });
+  const [pack, setPack] = useState<MascotPack | null>(null);
+  const [live, setLive] = useState<LiveDto | null>(IN_TAURI ? null : PREVIEW_LIVE);
+  /** Debug buttons override the live state until "live" is clicked. */
+  const [override, setOverride] = useState<MascotState | null>(null);
+  const [fakeApproval, setFakeApproval] = useState(false);
+  /** The pending prompt the user hid, so it doesn't keep popping back. */
+  const [hiddenPending, setHiddenPending] = useState<string | null>(null);
+  const [walk, setWalk] = useState<Walk>({ moving: false, facingLeft: true });
+  const [wantOpen, setWantOpen] = useState(!IN_TAURI);
+
+  const cardRef = useRef<HTMLDivElement>(null);
+  const lastBlurClose = useRef(0);
+  const drag = useRef<{ x: number; y: number; dragging: boolean; busy: boolean } | null>(null);
+
+  // ── Initial load + events from Rust ────────────────────────────────────────
+  const loadPack = useCallback(() => {
+    if (IN_TAURI) invoke<MascotPack>("get_mascot").then(setPack);
+  }, []);
+
+  useEffect(() => {
+    if (!IN_TAURI) return;
+    invoke<Layout>("get_layout").then(setLayout);
+    invoke<Settings>("get_settings").then(setSettings);
+    invoke<LiveDto>("get_live").then(setLive);
+    loadPack();
+    const unlisten = [
+      listen<Layout>("layout", (e) => setLayout(e.payload)),
+      listen<Settings>("settings", (e) => setSettings(e.payload)),
+      listen("mascot-changed", loadPack),
+      listen<Walk>("walk", (e) => setWalk(e.payload)),
+      listen<LiveDto>("live", (e) => setLive(e.payload)),
+      listen("toggle-card", () => {
+        // A tray click first blurs the window (closing the card); don't immediately reopen it.
+        if (Date.now() - lastBlurClose.current < 300) return;
+        setWantOpen((o) => !o);
+      }),
+      getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+        if (!focused) {
+          setWantOpen((open) => {
+            if (open) lastBlurClose.current = Date.now();
+            return false;
+          });
+        }
+      }),
+    ];
+    return () => unlisten.forEach((p) => p.then((f) => f()));
+  }, [loadPack]);
+
+  // What the mascot shows: debug override, else the live session, else asleep.
+  const liveState: MascotState = live?.session?.state ?? "sleeping";
+  const state: MascotState = override ?? liveState;
+  const livePending = live?.session?.pending ?? null;
+  const pendingKey = livePending ? `${live?.session?.id}:${livePending.tool}:${livePending.detail}` : null;
+  const approval: PendingApproval | null = fakeApproval
+    ? FAKE_APPROVAL
+    : !override && state === "waiting" && livePending && pendingKey !== hiddenPending
+      ? livePending
+      : null;
+
+  // ── Tell Rust what the mascot is doing (walk along the taskbar / stay visible over fullscreen) ──
+  useEffect(() => {
+    if (!IN_TAURI) return;
+    invoke("set_activity", {
+      walking: state === "thinking" || state === "working",
+      alert: state === "waiting" || state === "error",
+    });
+  }, [state]);
+
+  // A previewed "done" celebrates for a few seconds, then hands back to live.
+  useEffect(() => {
+    if (override !== "done") return;
+    const t = window.setTimeout(() => setOverride(null), 3500);
+    return () => window.clearTimeout(t);
+  }, [override]);
+
+  // Auto-peek: open the card when Claude needs you.
+  useEffect(() => {
+    if (state === "waiting" && settings.autoPeek) setWantOpen(true);
+  }, [state, settings.autoPeek, livePending?.approvalId]);
+
+  // ── Open/close the card: measure it, then ask Rust to size the window ──────
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    const sync = () => {
+      const h = el?.offsetHeight ?? 0;
+      if (!IN_TAURI) return setLayout(previewLayout(wantOpen, h));
+      invoke<Layout>("set_expanded", { expanded: wantOpen, cardW: CARD_W, cardH: h }).then(setLayout);
+    };
+    sync();
+    if (!el || !wantOpen) return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [wantOpen, !!approval, settings.debug, !!live?.session, !!live?.usage, live?.connected]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setWantOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // ── Click to toggle, drag to move ──────────────────────────────────────────
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    (e.target as Element).setPointerCapture(e.pointerId);
+    drag.current = { x: e.screenX, y: e.screenY, dragging: false, busy: false };
+  };
+
+  const onPointerMove = async (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d || !IN_TAURI) return;
+    if (!d.dragging) {
+      if (Math.hypot(e.screenX - d.x, e.screenY - d.y) < DRAG_THRESHOLD) return;
+      d.dragging = true;
+      d.busy = true;
+      setWantOpen(false);
+      setLayout(await invoke<Layout>("drag_begin"));
+      d.busy = false;
+      return;
+    }
+    if (d.busy) return; // skip moves while the last one is in flight
+    d.busy = true;
+    await invoke("drag_move");
+    d.busy = false;
+  };
+
+  const onPointerUp = async () => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return;
+    if (d.dragging) setLayout(await invoke<Layout>("drag_end"));
+    else setWantOpen((o) => !o);
+  };
+
+  const onDecide = async (id: string, decision: "allow" | "deny" | "ask") => {
+    if (IN_TAURI) await invoke("decide_approval", { id, decision });
+    if (decision !== "ask") setWantOpen(false);
+  };
+
+  const onConnect = async () => {
+    if (!IN_TAURI) return;
+    try {
+      await invoke("connect_claude");
+    } catch (e) {
+      window.alert(`Couldn't connect to Claude Code:\n${e}`);
+    }
+  };
+
+  const showCard = wantOpen && layout.expanded;
+
+  return (
+    <div className="root">
+      <div
+        className="crab-hit"
+        style={{ left: layout.crabX, top: layout.crabY, width: BOX, height: BOX }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        title="Scuttle: click for details, drag to move"
+      >
+        <Mascot pack={pack} state={state} walk={walk} />
+      </div>
+
+      {wantOpen && (
+        <HudCard
+          ref={cardRef}
+          state={state}
+          live={live}
+          overridden={override !== null}
+          approval={approval}
+          debug={settings.debug}
+          growUp={layout.growUp}
+          style={{
+            left: layout.cardX,
+            top: layout.cardY,
+            width: CARD_W,
+            visibility: showCard ? "visible" : "hidden",
+          }}
+          onConnect={onConnect}
+          onDecide={onDecide}
+          onDismissApproval={() => {
+            if (fakeApproval) setFakeApproval(false);
+            else setHiddenPending(pendingKey);
+          }}
+          onDebugState={(m) => {
+            setOverride(m);
+            setFakeApproval(false);
+          }}
+          onDebugApproval={() => {
+            setOverride("waiting");
+            setFakeApproval(true);
+          }}
+        />
+      )}
+    </div>
+  );
+}

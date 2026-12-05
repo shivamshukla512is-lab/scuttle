@@ -1,0 +1,81 @@
+# 🦀 Scuttle
+
+**A tiny pixel crab that lives on your Windows taskbar and shows what Claude Code is doing.**
+
+Scuttle sits just left of your system tray. It breathes while Claude is idle, scuttles along the taskbar while it works, waves its claws when Claude needs your permission, and celebrates when a task is done. Click it for a dark HUD card with the model, context usage and token stats.
+
+> ⚠️ **Unofficial.** Scuttle is a fan project and is not affiliated with or endorsed by Anthropic.
+> Inspired by the Claude Code status displays people have built for the MacBook Touch Bar.
+
+<!-- TODO: demo GIF here -->
+
+## Status
+
+| Phase | What | Status |
+|---|---|---|
+| **V1** | Taskbar-perched crab, 7 animations, drag + snap, HUD card, tray menu, custom mascot packs, debug buttons | ✅ runs on Windows |
+| **V2** | Live status from Claude Code hooks, model/context/tokens from session logs, plan usage left from the status line | ✅ works |
+| **V3** | Allow/Deny permission prompts from the card, Start with Windows, installer + GitHub release workflow | ✅ built, testing |
+
+See [PLAN.md](PLAN.md) for the full design.
+
+## Features (V1)
+
+- **Lives on the taskbar.** Auto-detects your monitor's work area, taskbar edge and DPI scaling (100%–200%, mixed monitors).
+- **Out of the way.** It's not in the taskbar or Alt+Tab, stays on top, and hides during fullscreen games and videos.
+- **Drag it anywhere.** It snaps to screen edges and back onto the taskbar, and remembers where you left it.
+- **Seven moods:** idle, thinking, working, waiting for you, done, error, asleep.
+- **HUD card:** model and effort, context bar, tokens written, and **usage left** (5-hour and weekly). Usage needs a Pro/Max plan and Claude Code running in a terminal. The desktop app doesn't share it yet.
+- **Allow / Deny from the card.** When Claude Code asks permission, the card pops up showing the exact command. Scuttle holds the request for 30 seconds. If you don't click, Claude Code asks you itself as usual. Nothing is ever auto-approved, and you can turn this off in the tray.
+- **Connect to Claude Code** with one click. Scuttle adds its hooks to `~/.claude/settings.json` while it's running and removes them when it quits. It never touches your other settings, and keeps a backup (`settings.json.scuttle-backup`).
+- **Mascot packs:** import your own animated character from a `.zip` (GIF, WebP, PNG or sprite sheets). See [docs/MASCOT_PACKS.md](docs/MASCOT_PACKS.md).
+- **Tray menu:** Hide/Show, Reset position, Connected to Claude Code, Allow/Deny from Scuttle, Start with Windows, Auto-peek, Mascots, Debug buttons, Quit.
+
+## Install
+
+Download the latest **`Scuttle_x.y.z_x64-setup.exe`** from [Releases](../../releases) and run it. No admin needed. Prefer not to install? Grab **`Scuttle-portable.exe`** instead.
+
+Then right-click the crab in your system tray → **Connected to Claude Code**.
+
+> Windows may say "Windows protected your PC" because Scuttle isn't code-signed (that costs money). Click **More info → Run anyway**. The full source is here, so you can check it or build it yourself.
+
+## Build it yourself
+
+You need Windows 10/11 with:
+- [Node.js LTS](https://nodejs.org)
+- [Rust](https://rustup.rs)
+- Visual Studio 2022 Build Tools with the **Desktop development with C++** workload
+
+Quick install with winget:
+
+```powershell
+winget install -e --id OpenJS.NodeJS.LTS
+winget install -e --id Rustlang.Rustup
+winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+
+Then:
+
+```powershell
+npm install
+npm run tauri dev      # run with hot reload
+npm run tauri build    # make the installer + exe in src-tauri/target/release
+```
+
+The first Rust build takes a few minutes. After that it's fast.
+
+## How it works
+
+- **Frontend:** React + TypeScript (Vite), drawn in a transparent, frameless WebView2 window.
+- **Backend:** Rust (Tauri v2):
+  - [`geometry.rs`](src-tauri/src/geometry.rs): perch, snap and card-layout math (unit tested)
+  - [`platform.rs`](src-tauri/src/platform.rs): Win32 calls for the taskbar, monitors, DPI, tool-window style, topmost and fullscreen detection
+  - [`mascots.rs`](src-tauri/src/mascots.rs): mascot pack loading, fallbacks and safe `.zip` import (unit tested)
+  - [`tray.rs`](src-tauri/src/tray.rs): system tray menu
+- **The crab** is generated from code in [`crabSprite.ts`](src/mascot/crabSprite.ts). Every pose is a small pixel grid, so it's easy to tweak.
+
+Run the Rust tests with `cargo test --lib` inside `src-tauri`.
+
+## License
+
+MIT. The pixel crab is original art made for this project.

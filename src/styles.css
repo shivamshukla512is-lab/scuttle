@@ -1,0 +1,355 @@
+/* Scuttle — transparent overlay + dark HUD card */
+
+:root {
+  /* Palette: Windows' own dark-flyout greys, one sea-glass accent, alerts only when needed. */
+  --surface: #262523;
+  --edge: #3b3a37;
+  --text: #f1efea;
+  --muted: #a39f97;
+  --accent: #7cc4b4;      /* sea glass: bars + the one primary button */
+  --amber: #e6b04a;       /* waiting for you */
+  --red: #e2685d;         /* error / nearly full */
+  /* Mascot glow colours (used by the crab's moods, not the card) */
+  --blue: #7cb4e6;
+  --green: #8fd6a4;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+}
+
+/* ── Mascot ─────────────────────────────────────────────────────────────── */
+
+.crab-hit {
+  position: absolute;
+  cursor: grab;
+  touch-action: none;
+}
+.crab-hit:active {
+  cursor: grabbing;
+}
+
+.mascot {
+  position: relative;
+}
+.mascot-motion {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  transform-origin: 50% 100%;
+}
+.mascot-art {
+  display: flex;
+  align-items: flex-end;
+  line-height: 0;
+  transition: filter 0.3s;
+}
+
+.state-idle .mascot-motion,
+.state-sleeping .mascot-motion {
+  animation: breathe 2.6s ease-in-out infinite;
+}
+.state-thinking .mascot-art {
+  animation: glow 1.6s ease-in-out infinite;
+  --glow: var(--blue);
+}
+.state-working .mascot-art {
+  filter: drop-shadow(0 0 3px var(--blue));
+}
+.state-working:not(.moving) .mascot-motion {
+  animation: shuffle 0.5s ease-in-out infinite;
+}
+.state-waiting .mascot-motion {
+  animation: bounce 0.6s ease-in-out infinite;
+}
+.state-waiting .mascot-art {
+  filter: drop-shadow(0 0 4px var(--amber));
+}
+.state-done .mascot-motion {
+  animation: jump 0.7s ease-out infinite;
+}
+.state-done .mascot-art {
+  filter: drop-shadow(0 0 4px var(--green));
+}
+.state-error .mascot-motion {
+  animation: wobble 0.4s ease-in-out infinite;
+}
+.state-error .mascot-art {
+  filter: sepia(1) saturate(4) hue-rotate(-30deg) drop-shadow(0 0 4px var(--red));
+}
+.state-sleeping .mascot-art {
+  filter: brightness(0.6) saturate(0.6);
+}
+
+@keyframes breathe {
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.03, 0.95); }
+}
+@keyframes glow {
+  0%, 100% { filter: drop-shadow(0 0 1px var(--glow)); }
+  50% { filter: drop-shadow(0 0 6px var(--glow)); }
+}
+@keyframes shuffle {
+  0%, 100% { transform: translateX(-3px); }
+  50% { transform: translateX(3px); }
+}
+@keyframes bounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+@keyframes jump {
+  0% { transform: translateY(0) scale(1.08, 0.9); }
+  35% { transform: translateY(-14px) scale(0.95, 1.06); }
+  70% { transform: translateY(0) scale(1.05, 0.93); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+@keyframes wobble {
+  0%, 100% { transform: rotate(-6deg); }
+  50% { transform: rotate(6deg); }
+}
+
+.bubble {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  font: 700 12px/1 "Consolas", monospace;
+  padding: 3px 5px;
+  border-radius: 6px;
+  pointer-events: none;
+}
+.bubble.alert {
+  background: var(--amber);
+  color: #1a1206;
+  animation: bounce 0.6s ease-in-out infinite;
+}
+.bubble.zzz {
+  color: #cfd6ff;
+  background: none;
+  animation: float-z 2.4s ease-in-out infinite;
+}
+@keyframes float-z {
+  0% { opacity: 0; transform: translate(0, 8px); }
+  40% { opacity: 1; }
+  100% { opacity: 0; transform: translate(6px, -6px); }
+}
+
+.sparkles i {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  background: var(--green);
+  animation: sparkle 0.9s ease-out infinite;
+}
+.sparkles i:nth-child(1) { left: 8px; top: 14px; }
+.sparkles i:nth-child(2) { left: 52px; top: 10px; animation-delay: 0.2s; background: #fff6a8; }
+.sparkles i:nth-child(3) { left: 14px; top: 2px; animation-delay: 0.4s; background: #fff6a8; }
+.sparkles i:nth-child(4) { left: 44px; top: 0; animation-delay: 0.6s; }
+@keyframes sparkle {
+  0% { transform: scale(0); opacity: 1; }
+  60% { transform: scale(1.2); opacity: 1; }
+  100% { transform: scale(0.4) translateY(-6px); opacity: 0; }
+}
+
+/* ── HUD card ───────────────────────────────────────────────────────────
+   One type scale (12 / 13 / 15), two weights (400 / 600), spacing ladder 4 / 8 / 12 / 16. */
+
+.card {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 12px 14px 14px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+/* Opening answers a click, so it gets one short, specific motion. */
+.card.from-below { animation: open-up 120ms cubic-bezier(0.2, 0.7, 0.3, 1); }
+.card.from-above { animation: open-down 120ms cubic-bezier(0.2, 0.7, 0.3, 1); }
+@keyframes open-up { from { opacity: 0; transform: translateY(4px); } }
+@keyframes open-down { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) {
+  .card.from-below, .card.from-above { animation: none; }
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.head h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.aside {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+/* A single square "pixel" for the mood; coloured only when it means something. */
+.mark {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--muted);
+}
+.mark.state-thinking,
+.mark.state-working { background: var(--accent); }
+.mark.state-waiting { background: var(--amber); }
+.mark.state-error { background: var(--red); }
+.mark.state-done { background: var(--text); }
+.sub {
+  margin: 2px 0 0 14px;
+  color: var(--muted);
+}
+
+.rows {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 6px;
+  margin: 12px 0 0;
+}
+.rows dt { color: var(--muted); }
+.rows dd { margin: 0; }
+.rows .num { text-align: right; white-space: nowrap; }
+.rows .num.wide { grid-column: 2 / 4; text-align: left; }
+
+.pixelbar {
+  display: grid;
+  grid-template-columns: repeat(20, 1fr);
+  gap: 1px;
+  height: 6px;
+}
+.pixelbar i { background: #3a3936; }
+.pixelbar i.on { background: var(--accent); }
+.pixelbar.warn i.on { background: var(--amber); }
+.pixelbar.danger i.on { background: var(--red); }
+
+.quiet {
+  margin: 12px 0 0;
+  color: var(--muted);
+}
+.quiet.small,
+.small { font-size: 12px; }
+.rows + .quiet.small { margin-top: 8px; }
+
+.connect {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.connect .quiet { flex: 1; }
+.connect .btn { margin-top: 12px; }
+
+/* Claude asking: separated by space and a rule, not a box inside the box. */
+.ask {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--edge);
+}
+.ask.live .ask-title { color: var(--amber); }
+.ask-title {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+.question { margin: 0 0 8px; }
+.cmd {
+  display: block;
+  margin-bottom: 12px;
+  padding: 6px 8px;
+  font: 12px/1.4 "Cascadia Mono", "Consolas", monospace; /* it really is code */
+  color: var(--text);
+  background: #1c1b1a;
+  border-radius: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+  padding: 0;
+}
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.btn {
+  padding: 5px 14px;
+  border-radius: 4px;
+  border: 1px solid var(--edge);
+  font-weight: 600;
+}
+.btn:hover { background: #2f2e2b; }
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #10201c;
+}
+.btn.primary:hover { background: #91d2c4; }
+.link {
+  margin-left: auto;
+  color: var(--muted);
+}
+.link:hover { color: var(--text); text-decoration: underline; }
+
+.debug {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--edge);
+}
+.tog {
+  font-size: 12px;
+  color: var(--muted);
+}
+.tog:hover { color: var(--text); }
+.tog.on {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

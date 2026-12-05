@@ -1,0 +1,227 @@
+import { forwardRef, useEffect, useState } from "react";
+import { MASCOT_STATES, type LiveDto, type MascotState, type PendingApproval } from "../types";
+
+/** The card's first line, in plain words. */
+const HEADLINE: Record<MascotState, string> = {
+  idle: "Idle",
+  thinking: "Thinking",
+  working: "Working",
+  waiting: "Waiting for you",
+  done: "Done",
+  error: "Something went wrong",
+  sleeping: "Asleep",
+};
+
+function fmtTokens(n: number | null | undefined): string {
+  if (n == null) return "–";
+  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;
+  if (n >= 10_000) return `${Math.round(n / 1000)}k`;
+  if (n >= 1000) return `${+(n / 1000).toFixed(1)}k`;
+  return `${n}`;
+}
+
+/** "5:10 AM" for today, "Sun 5:00 AM" for later in the week. */
+function fmtReset(epochSec: number | null): string | null {
+  if (!epochSec) return null;
+  const d = new Date(epochSec * 1000);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return sameDay ? time : `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
+}
+
+/** A bar made of square blocks, on the same pixel grid as the crab. */
+function PixelBar({ pct, tone }: { pct: number; tone?: "warn" | "danger" }) {
+  const blocks = 20;
+  const filled = Math.max(pct > 0 ? 1 : 0, Math.round((Math.min(100, pct) / 100) * blocks));
+  return (
+    <span className={`pixelbar${tone ? ` ${tone}` : ""}`} role="meter" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+      {Array.from({ length: blocks }, (_, i) => (
+        <i key={i} className={i < filled ? "on" : undefined} />
+      ))}
+    </span>
+  );
+}
+
+const toneFor = (pct: number) => (pct >= 90 ? "danger" : pct >= 75 ? "warn" : undefined);
+
+/** Seconds until Scuttle hands a held permission request back to Claude Code. */
+function useCountdown(expiresMs: number | null | undefined): number | null {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!expiresMs) return;
+    const t = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(t);
+  }, [expiresMs]);
+  return expiresMs ? Math.max(0, Math.ceil((expiresMs - now) / 1000)) : null;
+}
+
+interface Props {
+  state: MascotState;
+  live: LiveDto | null;
+  /** Debug buttons are overriding the real state. */
+  overridden: boolean;
+  approval: PendingApproval | null;
+  debug: boolean;
+  growUp: boolean;
+  style: React.CSSProperties;
+  onConnect: () => void;
+  onDecide: (id: string, decision: "allow" | "deny" | "ask") => void;
+  onDismissApproval: () => void;
+  onDebugState: (s: MascotState | null) => void;
+  onDebugApproval: () => void;
+}
+
+export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
+  { state, live, overridden, approval, debug, growUp, style, onConnect, onDecide, onDismissApproval, onDebugState, onDebugApproval },
+  ref,
+) {
+  const secondsLeft = useCountdown(approval?.approvalId ? approval.expiresMs : null);
+  const canDecide = !!approval?.approvalId && secondsLeft !== 0;
+
+  const s = live?.session ?? null;
+  const used = s?.contextUsed ?? null;
+  const max = s?.contextMax ?? null;
+  const ctxPct = Math.min(100, s?.contextPct ?? (used != null && max ? (used / max) * 100 : 0));
+  const u = live?.usage ?? null;
+  const others = (live?.sessionCount ?? 0) - 1;
+
+  const headline = HEADLINE[state] + (s?.project ? ` in ${s.project}` : "");
+  const modelLine = s?.model ? `${s.model}${s.effort ? `, ${s.effort} effort` : ""}` : null;
+
+  return (
+    <div ref={ref} className={`card ${growUp ? "from-below" : "from-above"}`} style={style}>
+      <header className="head">
+        <i className={`mark state-${state}`} aria-hidden />
+        <h1>{headline}</h1>
+        {overridden && <span className="aside">preview</span>}
+        {!overridden && others > 0 && <span className="aside">+{others} more</span>}
+      </header>
+      {modelLine && <p className="sub">{modelLine}</p>}
+
+      {s ? (
+        <dl className="rows">
+          <dt>Context</dt>
+          {max ? (
+            <>
+              <dd className="bar-cell">
+                <PixelBar pct={ctxPct} tone={toneFor(ctxPct)} />
+              </dd>
+              <dd className="num">
+                {fmtTokens(used)} of {fmtTokens(max)}
+              </dd>
+            </>
+          ) : (
+            <dd className="num wide" title="Claude Code reports the window size after its next reply">
+              {fmtTokens(used)} used
+            </dd>
+          )}
+
+          {u?.fiveHourUsed != null && (
+            <>
+              <dt>5-hour</dt>
+              <dd className="bar-cell">
+                <PixelBar pct={u.fiveHourUsed} tone={toneFor(u.fiveHourUsed)} />
+              </dd>
+              <dd className="num" title={fmtReset(u.fiveHourResets) ? `Resets ${fmtReset(u.fiveHourResets)}` : undefined}>
+                {Math.round(u.fiveHourUsed)}% used
+              </dd>
+            </>
+          )}
+          {u?.sevenDayUsed != null && (
+            <>
+              <dt>Week</dt>
+              <dd className="bar-cell">
+                <PixelBar pct={u.sevenDayUsed} tone={toneFor(u.sevenDayUsed)} />
+              </dd>
+              <dd className="num" title={fmtReset(u.sevenDayResets) ? `Resets ${fmtReset(u.sevenDayResets)}` : undefined}>
+                {Math.round(u.sevenDayUsed)}% used
+              </dd>
+            </>
+          )}
+
+          <dt>Written</dt>
+          <dd className="num wide">{fmtTokens(s.written)} tokens</dd>
+        </dl>
+      ) : (
+        <p className="quiet">
+          {live && !live.serverOk && live.serverError
+            ? live.serverError
+            : !live?.claudeFound
+              ? "Run a task in Claude Code and I'll show it here."
+              : "No Claude Code session right now. Start one and I'll show it here."}
+        </p>
+      )}
+
+      {u?.fiveHourResets && s && (
+        <p className="quiet small">5-hour limit resets {fmtReset(u.fiveHourResets)}.</p>
+      )}
+      {s && live?.connected && !u && !live.statuslineSeen && (
+        <p className="quiet small">Usage limits show up when you use Claude Code in a terminal.</p>
+      )}
+
+      {live && !live.connected && (
+        <div className="connect">
+          <p className="quiet">
+            {s && !s.hooked ? "These numbers come from the session log. Connect to see what Claude is doing live." : "Connect to see what Claude is doing live."}
+          </p>
+          <button className="btn primary" onClick={onConnect}>
+            Connect
+          </button>
+        </div>
+      )}
+
+      {approval && (
+        <section className={`ask${canDecide ? " live" : ""}`}>
+          <p className="ask-title">
+            {approval.tool === "Question" ? "Claude has a question" : `Claude wants to use ${approval.tool}`}
+          </p>
+          {approval.detail &&
+            (approval.tool === "Question" ? (
+              <p className="question">{approval.detail}</p>
+            ) : (
+              <code className="cmd" title={approval.detail}>
+                {approval.detail}
+              </code>
+            ))}
+          {canDecide ? (
+            <div className="actions">
+              <button className="btn primary" onClick={() => onDecide(approval.approvalId!, "allow")}>
+                Allow
+              </button>
+              <button className="btn" onClick={() => onDecide(approval.approvalId!, "deny")}>
+                Deny
+              </button>
+              <button className="link" title="Let Claude Code ask you itself" onClick={() => onDecide(approval.approvalId!, "ask")}>
+                Answer in Claude{secondsLeft != null ? ` (${secondsLeft}s)` : ""}
+              </button>
+            </div>
+          ) : (
+            <div className="actions">
+              <span className="quiet small">Answer it in Claude Code.</span>
+              <button className="link" onClick={onDismissApproval}>
+                Hide
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {debug && (
+        <footer className="debug">
+          <span className="quiet small">Preview</span>
+          <button className={`tog${!overridden ? " on" : ""}`} onClick={() => onDebugState(null)}>
+            live
+          </button>
+          {MASCOT_STATES.map((m) => (
+            <button key={m} className={`tog${overridden && m === state ? " on" : ""}`} onClick={() => onDebugState(m)}>
+              {m}
+            </button>
+          ))}
+          <button className="tog" onClick={onDebugApproval}>
+            prompt
+          </button>
+        </footer>
+      )}
+    </div>
+  );
+});

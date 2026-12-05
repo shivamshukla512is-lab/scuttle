@@ -1,0 +1,51 @@
+# Push a tag like v0.1.0 to build Scuttle on Windows and create a draft GitHub release with:
+#   - Scuttle_<version>_x64-setup.exe   (installer, no admin needed)
+#   - Scuttle_<version>_x64_en-US.msi   (for IT-managed PCs)
+#   - Scuttle-portable.exe              (just run it, nothing installed)
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Scuttle ${{ github.ref_name }}"
+          releaseBody: |
+            🦀 A tiny pixel crab for your Windows taskbar that shows what Claude Code is doing. Unofficial, not affiliated with Anthropic.
+
+            **Download one:**
+            - `Scuttle_..._x64-setup.exe`: installer (recommended, no admin needed)
+            - `Scuttle-portable.exe`: run without installing
+
+            Windows may show "Windows protected your PC" because the app isn't code-signed. Click **More info → Run anyway**.
+          releaseDraft: true
+
+      - name: Attach portable exe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          Copy-Item src-tauri/target/release/scuttle.exe Scuttle-portable.exe
+          gh release upload "${{ github.ref_name }}" Scuttle-portable.exe --clobber
