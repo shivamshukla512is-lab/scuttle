@@ -1,4 +1,4 @@
-# 🦀 Scuttle
+#  Scuttle
 
 **A tiny pixel crab that lives on your Windows taskbar and shows what Claude Code is doing.**
 
