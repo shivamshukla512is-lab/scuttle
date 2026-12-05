@@ -7,7 +7,7 @@ Scuttle sits just left of your system tray. It breathes while Claude is idle, sc
 > ⚠️ **Unofficial.** Scuttle is a fan project and is not affiliated with or endorsed by Anthropic.
 > Inspired by the Claude Code status displays people have built for the MacBook Touch Bar.
 
-<!-- TODO: demo GIF here -->
+<p align="center"><img src="docs/demo.gif" alt="Scuttle on the taskbar: the card shows a Claude Code permission request, Allow is clicked, and the crab celebrates when the task is done" width="480"></p>
 
 ## Status
 
