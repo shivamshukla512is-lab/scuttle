@@ -9,6 +9,12 @@ Scuttle sits just left of your system tray. It breathes while Claude is idle, sc
 
 <p align="center"><img src="docs/demo.gif" alt="Scuttle on the taskbar: the card shows a Claude Code permission request, Allow is clicked, and the crab celebrates when the task is done" width="480"></p>
 
+## Moods
+
+Scuttle acts out what Claude Code is doing: idle, thinking, working, waiting for you, done, error and asleep. You can also drag him anywhere; he snaps to screen edges and back onto the taskbar.
+
+<p align="center"><img src="docs/moods.gif" alt="The card previewing each mood in turn, then the crab being dragged around the screen and dropped back on the taskbar" width="480"></p>
+
 ## Status
 
 | Phase | What | Status |
