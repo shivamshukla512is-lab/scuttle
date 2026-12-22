@@ -13,6 +13,8 @@ const CARD_GAP = 6;
 const DRAG_THRESHOLD = 4;
 /** A limit warning closes itself after this long, unless you're using the card. */
 const WARNING_MS = 15_000;
+/** How long a card that opened by itself stays once Claude no longer needs you. */
+const PEEK_LINGER_MS = 1500;
 
 /** Running inside Tauri, or just `npm run dev` in a browser (for UI work)? */
 const IN_TAURI = "__TAURI_INTERNALS__" in window;
@@ -137,9 +139,24 @@ export default function App() {
   }, [override]);
 
   // Auto-peek: open the card when Claude needs you.
+  const peeked = useRef(false);
   useEffect(() => {
-    if (state === "waiting" && settings.autoPeek) setWantOpen(true);
+    if (state !== "waiting" || !settings.autoPeek) return;
+    setWantOpen((open) => {
+      if (!open) peeked.current = true;
+      return true;
+    });
   }, [state, settings.autoPeek, livePending?.approvalId]);
+
+  // Close it again once that's dealt with elsewhere, unless you're using the card.
+  useEffect(() => {
+    if (state === "waiting" || !peeked.current) return;
+    const t = window.setTimeout(() => {
+      if (peeked.current && !document.hasFocus()) setWantOpen(false);
+      peeked.current = false;
+    }, PEEK_LINGER_MS);
+    return () => window.clearTimeout(t);
+  }, [state]);
 
   // Peek once per limit window when it's about to run out.
   const warned = useRef({ fiveHour: 0, sevenDay: 0 });
@@ -217,7 +234,10 @@ export default function App() {
     drag.current = null;
     if (!d) return;
     if (d.dragging) invoke<Layout>("drag_end").then(setLayout);
-    else if (!cancelled) setWantOpen((o) => !o);
+    else if (!cancelled) {
+      peeked.current = false;
+      setWantOpen((o) => !o);
+    }
   };
 
   const onDecide = async (id: string, decision: "allow" | "deny" | "ask") => {
