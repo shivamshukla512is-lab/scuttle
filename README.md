@@ -29,6 +29,16 @@ Click the crab to open it.
 - **Allow or Deny.** If Claude wants to run something, you see the exact command and can answer from the card. After 30 seconds without a click, Claude Code asks you itself like it normally would. Scuttle never approves anything on its own.
 - **Up next.** Type the next task while Claude is still busy, and Scuttle hands it over when the current one finishes. You can line up five.
 
+### If you use the Claude desktop app
+
+Sessions in the app's Code tab work like the ones in a terminal, minus the usage numbers.
+
+Regular chats work differently, because the app doesn't tell other programs about them. Scuttle uses Windows' accessibility features, the ones screen readers rely on, to check whether Claude's Stop button is showing. If it is, Claude is still replying. It only uses button names and the page's address, not your conversation, and nothing leaves your computer. To turn it off, untick **Follow the Claude desktop app** in the tray menu.
+
+There are some limits. The app has to be in English, and Scuttle can only see the chat you have open, so if you switch away mid-reply it won't know when that reply is done.
+
+### Usage
+
 Usage and limits only show up if you're on a Pro or Max plan and running Claude Code in a terminal.
 
 ## Install
@@ -37,7 +47,7 @@ Get `Scuttle_x.y.z_x64-setup.exe` from [Releases](../../releases) and run it. It
 
 Then right-click the crab in your system tray and pick **Connected to Claude Code**.
 
-> **The download is a bit behind.** The latest release is still v0.1.0, which has the old crab and doesn't have the limit forecast or Up next. Until there's a new release, you'll need to [build it yourself](#build-it-yourself) to get those.
+> **The download is a bit behind.** The latest release is still v0.1.0, which has the old crab and doesn't have the limit forecast, Up next or regular chats. Until there's a new release, you'll need to [build it yourself](#build-it-yourself) to get those.
 
 Windows will probably say it "protected your PC". That's because the app isn't code-signed, which costs money. Click **More info**, then **Run anyway**. All the code is here if you want to read it first.
 
@@ -86,6 +96,7 @@ The window is React and TypeScript, and everything that talks to Windows is Rust
 - [`geometry.rs`](src-tauri/src/geometry.rs) works out where he stands and where the card goes.
 - [`platform.rs`](src-tauri/src/platform.rs) has the Windows calls: monitors, scaling, fullscreen apps.
 - [`live.rs`](src-tauri/src/live.rs) listens to Claude Code and handles permissions and Up next.
+- [`desktop.rs`](src-tauri/src/desktop.rs) keeps an eye on the Claude desktop app.
 - [`forecast.rs`](src-tauri/src/forecast.rs) does the limit math.
 
 To run the Rust tests, use `cargo test --lib` inside `src-tauri`. The original design notes are in [PLAN.md](PLAN.md).
