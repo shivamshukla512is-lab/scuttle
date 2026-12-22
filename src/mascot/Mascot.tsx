@@ -39,6 +39,7 @@ function useDpr(): number {
   return dpr;
 }
 
+/** "Animation effects" is off in Windows: hold each pose still, and only move the legs to walk. */
 const STILL = window.matchMedia("(prefers-reduced-motion: reduce)");
 const ACT_NAMES = Object.keys(ACTS);
 /** Seconds between idle acts. */
@@ -91,7 +92,7 @@ function CrabCanvas({ state, walk, gaze }: { state: MascotState; walk: Walk; gaz
 
       const pose = smoother.ease(poseFor({
         state,
-        t: STILL.matches ? 5 : t - moodSince,
+        t: STILL.matches && walk.mode === "still" ? 5 : t - moodSince,
         walk,
         gaze,
         act: act && { name: act.name, p: (t - act.since) / ACTS[act.name].seconds },
