@@ -7,13 +7,13 @@ Scuttle sits just left of your system tray. It breathes while Claude is idle, sc
 > ⚠️ **Unofficial.** Scuttle is a fan project and is not affiliated with or endorsed by Anthropic.
 > Inspired by the Claude Code status displays people have built for the MacBook Touch Bar.
 
-<p align="center"><img src="docs/demo.gif" alt="Scuttle on the taskbar: the card shows a Claude Code permission request, Allow is clicked, and the crab celebrates when the task is done" width="480"></p>
+<p align="center"><img src="docs/demo.gif" alt="Scuttle asleep on the taskbar under a quilt. It wakes up and gets to work, the card shows a Claude Code permission request, Allow is clicked, and the crab celebrates when the task is done" width="480"></p>
 
 ## Moods
 
-Scuttle acts out what Claude Code is doing: idle, thinking, working, waiting for you, done, error and asleep. You can also drag him anywhere; he snaps to screen edges and back onto the taskbar.
+Scuttle acts out what Claude Code is doing: idle, thinking, working, waiting for you, done, error and asleep. When nothing is happening he waves, blows bubbles, dances, or watches your mouse go by, and he likes being petted (just hover). When things go quiet he yawns, tucks himself in under a patchwork quilt, and naps. You can also drag him anywhere; he snaps to screen edges and back onto the taskbar.
 
-<p align="center"><img src="docs/moods.gif" alt="The card previewing each mood in turn, then the crab being dragged around the screen and dropped back on the taskbar" width="480"></p>
+<p align="center"><img src="docs/moods.gif" alt="Twelve little scenes: idle, thinking, typing on a tiny laptop, strolling, waiting for you, done in a party hat, seeing stars after an error, asleep under a quilt, petted, waving, dancing and blowing bubbles" width="480"></p>
 
 ## Status
 
@@ -28,7 +28,7 @@ See [PLAN.md](PLAN.md) for the full design.
 ## Features (V1)
 
 - **Lives on the taskbar.** Auto-detects your monitor's work area, taskbar edge and DPI scaling (100%–200%, mixed monitors).
-- **Out of the way.** It's not in the taskbar or Alt+Tab, stays on top, and hides during fullscreen games and videos.
+- **Out of the way.** It's not in the taskbar or Alt+Tab, stays on top, and ducks out of sight when a game or video goes fullscreen on its own monitor.
 - **Drag it anywhere.** It snaps to screen edges and back onto the taskbar, and remembers where you left it.
 - **Seven moods:** idle, thinking, working, waiting for you, done, error, asleep.
 - **HUD card:** model and effort, context bar, tokens written, and **usage left** (5-hour and weekly). Usage needs a Pro/Max plan and Claude Code running in a terminal. The desktop app doesn't share it yet.
@@ -77,12 +77,13 @@ The first Rust build takes a few minutes. After that it's fast.
 - **Frontend:** React + TypeScript (Vite), drawn in a transparent, frameless WebView2 window.
 - **Backend:** Rust (Tauri v2):
   - [`geometry.rs`](src-tauri/src/geometry.rs): perch, snap and card-layout math (unit tested)
-  - [`platform.rs`](src-tauri/src/platform.rs): Win32 calls for the taskbar, monitors, DPI, tool-window style, topmost and fullscreen detection
+  - [`platform.rs`](src-tauri/src/platform.rs): Win32 calls for the taskbar, monitors, DPI, tool-window style, clickable shape, topmost and fullscreen detection
+  - [`motion.rs`](src-tauri/src/motion.rs): strolling, falling and gliding (unit tested)
   - [`live.rs`](src-tauri/src/live.rs): local server for Claude Code's hooks, permission requests and the up-next list (unit tested)
   - [`forecast.rs`](src-tauri/src/forecast.rs): limit forecast math (unit tested)
   - [`mascots.rs`](src-tauri/src/mascots.rs): mascot pack loading, fallbacks and safe `.zip` import (unit tested)
   - [`tray.rs`](src-tauri/src/tray.rs): system tray menu
-- **The crab** is generated from code in [`crabSprite.ts`](src/mascot/crabSprite.ts). Every pose is a small pixel grid, so it's easy to tweak.
+- **The crab** is generated from code in [`crabSprite.ts`](src/mascot/crabSprite.ts). The parts are small pixel grids, and [`crabMoves.ts`](src/mascot/crabMoves.ts) has every move, so both are easy to tweak.
 
 Run the Rust tests with `cargo test --lib` inside `src-tauri`.
 

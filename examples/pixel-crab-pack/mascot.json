@@ -6,28 +6,28 @@
   "states": {
     "idle": {
       "file": "idle.png",
-      "frames": 4,
-      "fps": 2
+      "frames": 12,
+      "fps": 4
     },
     "walk": {
       "file": "walk.png",
-      "frames": 2,
-      "fps": 8
+      "frames": 6,
+      "fps": 11
     },
     "waiting": {
       "file": "waiting.png",
-      "frames": 2,
-      "fps": 4
+      "frames": 12,
+      "fps": 10
     },
     "done": {
       "file": "done.png",
-      "frames": 2,
-      "fps": 6
+      "frames": 16,
+      "fps": 10
     },
     "error": {
       "file": "error.png",
-      "frames": 2,
-      "fps": 3
+      "frames": 12,
+      "fps": 8
     }
   }
 }

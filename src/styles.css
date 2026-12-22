@@ -9,9 +9,6 @@
   --accent: #7cc4b4;      /* sea glass: bars + the one primary button */
   --amber: #e6b04a;       /* waiting for you */
   --red: #e2685d;         /* error / nearly full */
-  /* Mascot glow colours (used by the crab's moods, not the card) */
-  --blue: #7cb4e6;
-  --green: #8fd6a4;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   font-size: 13px;
   line-height: 1.4;
@@ -54,6 +51,15 @@ body,
 
 .mascot {
   position: relative;
+  /* Climbs up over the taskbar's edge, and ducks back behind it. The time matches DUCK in lib.rs. */
+  transition: transform 260ms cubic-bezier(0.3, 1.25, 0.5, 1);
+}
+.mascot canvas {
+  display: block;
+}
+.root.away .mascot {
+  transform: translateY(100%);
+  transition-timing-function: ease-in;
 }
 .mascot-motion {
   position: absolute;
@@ -67,52 +73,20 @@ body,
   display: flex;
   align-items: flex-end;
   line-height: 0;
-  transition: filter 0.3s;
 }
 
-.state-idle .mascot-motion,
-.state-sleeping .mascot-motion {
-  animation: breathe 2.6s ease-in-out infinite;
-}
-.state-thinking .mascot-art {
-  animation: glow 1.6s ease-in-out infinite;
-  --glow: var(--blue);
-}
-.state-working .mascot-art {
-  filter: drop-shadow(0 0 3px var(--blue));
-}
-.state-working:not(.moving) .mascot-motion {
-  animation: shuffle 0.5s ease-in-out infinite;
-}
-.state-waiting .mascot-motion {
-  animation: bounce 0.6s ease-in-out infinite;
-}
-.state-waiting .mascot-art {
-  filter: drop-shadow(0 0 4px var(--amber));
-}
-.state-done .mascot-motion {
-  animation: jump 0.7s ease-out infinite;
-}
-.state-done .mascot-art {
-  filter: drop-shadow(0 0 4px var(--green));
-}
-.state-error .mascot-motion {
-  animation: wobble 0.4s ease-in-out infinite;
-}
-.state-error .mascot-art {
-  filter: sepia(1) saturate(4) hue-rotate(-30deg) drop-shadow(0 0 4px var(--red));
-}
-.state-sleeping .mascot-art {
-  filter: brightness(0.6) saturate(0.6);
-}
+/* Imported mascots only: the built-in crab does its own acting in crabMoves.ts. */
+.mascot-motion.state-idle,
+.mascot-motion.state-sleeping { animation: breathe 2.6s ease-in-out infinite; }
+.mascot-motion.state-working:not(.moving) { animation: shuffle 0.5s ease-in-out infinite; }
+.mascot-motion.state-waiting { animation: bounce 0.6s ease-in-out infinite; }
+.mascot-motion.state-done { animation: jump 0.7s ease-out infinite; }
+.mascot-motion.state-error { animation: wobble 0.4s ease-in-out infinite; }
+.mascot-motion.state-sleeping .mascot-art { filter: brightness(0.6) saturate(0.6); }
 
 @keyframes breathe {
   0%, 100% { transform: scale(1, 1); }
   50% { transform: scale(1.03, 0.95); }
-}
-@keyframes glow {
-  0%, 100% { filter: drop-shadow(0 0 1px var(--glow)); }
-  50% { filter: drop-shadow(0 0 6px var(--glow)); }
 }
 @keyframes shuffle {
   0%, 100% { transform: translateX(-3px); }
@@ -158,34 +132,20 @@ body,
   100% { opacity: 0; transform: translate(6px, -6px); }
 }
 
-.sparkles i {
-  position: absolute;
-  width: 4px;
-  height: 4px;
-  background: var(--green);
-  animation: sparkle 0.9s ease-out infinite;
-}
-.sparkles i:nth-child(1) { left: 8px; top: 14px; }
-.sparkles i:nth-child(2) { left: 52px; top: 10px; animation-delay: 0.2s; background: #fff6a8; }
-.sparkles i:nth-child(3) { left: 14px; top: 2px; animation-delay: 0.4s; background: #fff6a8; }
-.sparkles i:nth-child(4) { left: 44px; top: 0; animation-delay: 0.6s; }
-@keyframes sparkle {
-  0% { transform: scale(0); opacity: 1; }
-  60% { transform: scale(1.2); opacity: 1; }
-  100% { transform: scale(0.4) translateY(-6px); opacity: 0; }
-}
-
 /* ── HUD card ───────────────────────────────────────────────────────────
    One type scale (12 / 13 / 15), two weights (400 / 600), spacing ladder 4 / 8 / 12 / 16. */
 
 .card {
   position: absolute;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
   box-sizing: border-box;
   padding: 12px 14px 14px;
   background: var(--surface);
   border: 1px solid var(--edge);
   border-radius: 8px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
 }
 /* Opening answers a click, so it gets one short, specific motion. */
 .card.from-below { animation: open-up 120ms cubic-bezier(0.2, 0.7, 0.3, 1); }

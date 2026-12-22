@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import type { MascotPack, MascotState, PackState, StateAsset, Walk } from "../types";
-import { CRAB_H, CRAB_W, PALETTE, crabAnimation } from "./crabSprite";
+import type { Gaze, MascotPack, MascotState, PackState, StateAsset, Walk } from "../types";
+import { ART_W, drawCrab } from "./crabSprite";
+import { ACTS, Smoother, poseFor } from "./crabMoves";
 
 /** Box the mascot is drawn in (logical px). Matches CRAB_LOGICAL on the Rust side. */
 export const BOX = 64;
-/** Max art height, leaving headroom for bounces and speech bubbles. */
+/** Max height for pack art, leaving headroom for bounces and speech bubbles. */
 const ART_MAX_H = 46;
 
 /** Which pack animation each app state uses. */
 function packStateFor(state: MascotState, walk: Walk): PackState {
-  if (walk.moving) return "walk";
+  if (walk.mode === "walk") return "walk";
   switch (state) {
     case "thinking":
     case "working":
@@ -26,39 +27,98 @@ function packStateFor(state: MascotState, walk: Walk): PackState {
   }
 }
 
-/** The built-in crab, drawn pixel by pixel onto a canvas. */
-function CrabCanvas({ state, walk }: { state: MascotState; walk: Walk }) {
+/** Real screen pixels per CSS pixel; changes when the crab is dropped on another monitor. */
+function useDpr(): number {
+  const [dpr, setDpr] = useState(window.devicePixelRatio);
+  useEffect(() => {
+    const update = () => setDpr(window.devicePixelRatio);
+    const query = window.matchMedia(`(resolution: ${dpr}dppx)`);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, [dpr]);
+  return dpr;
+}
+
+/** "Animation effects" is off in Windows: hold each pose still, and only move the legs to walk. */
+const STILL = window.matchMedia("(prefers-reduced-motion: reduce)");
+const ACT_NAMES = Object.keys(ACTS);
+/** Seconds between idle acts. */
+const nextBreak = () => 4 + Math.random() * 7;
+
+/** The built-in crab. Every art pixel covers a whole number of screen pixels, so it stays crisp. */
+function CrabCanvas({ state, walk, gaze }: { state: MascotState; walk: Walk; gaze: Gaze }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const animState: MascotState = walk.moving ? "working" : state;
+  const dpr = useDpr();
+  const size = Math.round(BOX * dpr);
+  // The drawing loop reads the latest of these without restarting.
+  const now = useRef({ state, walk, gaze });
+  now.current = { state, walk, gaze };
+  const pettedAt = useRef<number | null>(null);
 
   useEffect(() => {
     const ctx = ref.current?.getContext("2d");
     if (!ctx) return;
-    const { frames, fps } = crabAnimation(animState);
-    let i = 0;
-    const draw = () => {
-      ctx.clearRect(0, 0, CRAB_W, CRAB_H);
-      frames[i % frames.length].forEach((row, y) =>
-        [...row].forEach((c, x) => {
-          if (c === ".") return;
-          ctx.fillStyle = PALETTE[c];
-          ctx.fillRect(x, y, 1, 1);
-        }),
-      );
-      i++;
+    const cell = Math.max(1, Math.floor(size / ART_W));
+    let timer = 0;
+    let drawn = "";
+    let mood = now.current.state;
+    let moodSince = performance.now() / 1000;
+    let landedAt = -10;
+    let asleepAt = -10;
+    const smoother = new Smoother();
+    let wasInAir = false;
+    let act: { name: string; since: number } | null = null;
+    let actDue = moodSince + 2;
+
+    const tick = () => {
+      const t = performance.now() / 1000;
+      const { state, walk, gaze } = now.current;
+      if (state !== mood) {
+        mood = state;
+        moodSince = t;
+        act = null;
+      }
+      if (state === "sleeping") asleepAt = t;
+      const inAir = walk.mode === "carried" || walk.mode === "fall";
+      if (wasInAir && !inAir) landedAt = t;
+      wasInAir = inAir;
+
+      // Idle crabs find something to do every so often.
+      if (act && t - act.since >= ACTS[act.name].seconds) act = null;
+      if (act) actDue = t + nextBreak();
+      else if (t >= actDue && state === "idle" && walk.mode === "still" && !STILL.matches) {
+        act = { name: ACT_NAMES[Math.floor(Math.random() * ACT_NAMES.length)], since: t };
+      }
+
+      const pose = smoother.ease(poseFor({
+        state,
+        t: STILL.matches && walk.mode === "still" ? 5 : t - moodSince,
+        walk,
+        gaze,
+        act: act && { name: act.name, p: (t - act.since) / ACTS[act.name].seconds },
+        petted: pettedAt.current == null ? null : t - pettedAt.current,
+        landed: t - landedAt,
+        woke: STILL.matches ? 10 : t - asleepAt,
+      }), t);
+      const key = JSON.stringify(pose);
+      if (key !== drawn) {
+        drawn = key;
+        drawCrab(ctx, pose, cell);
+      }
+      timer = window.setTimeout(tick, state === "sleeping" && walk.mode === "still" ? 33 : 16);
     };
-    draw();
-    const t = window.setInterval(draw, 1000 / fps);
-    return () => window.clearInterval(t);
-  }, [animState]);
+    tick();
+    return () => window.clearTimeout(timer);
+  }, [size]);
 
   return (
     <canvas
       ref={ref}
-      width={CRAB_W}
-      height={CRAB_H}
-      className="pixelated"
-      style={{ width: CRAB_W * 2, height: CRAB_H * 2 }}
+      width={size}
+      height={size}
+      style={{ width: size / dpr, height: size / dpr }}
+      onPointerEnter={() => (pettedAt.current = performance.now() / 1000)}
+      onPointerLeave={() => (pettedAt.current = null)}
     />
   );
 }
@@ -122,28 +182,31 @@ function PackSprite({ pack, state, walk }: { pack: MascotPack; state: MascotStat
   );
 }
 
-export function Mascot({ pack, state, walk }: { pack: MascotPack | null; state: MascotState; walk: Walk }) {
+/** The user's own art can't act, so it gets simple motion and a speech bubble instead. */
+function PackMascot({ pack, state, walk }: { pack: MascotPack; state: MascotState; walk: Walk }) {
+  const moving = walk.mode === "walk";
   // Auto-flip: art faces `pack.facing`; mirror it when walking the other way.
-  const flip =
-    !!pack &&
-    !pack.builtin &&
-    pack.autoFlip &&
-    walk.moving &&
-    (walk.facingLeft ? pack.facing === "right" : pack.facing === "left");
-
+  const flip = pack.autoFlip && moving && (walk.facingLeft ? pack.facing === "right" : pack.facing === "left");
   return (
-    <div className={`mascot state-${state}${walk.moving ? " moving" : ""}`} style={{ width: BOX, height: BOX }}>
-      <div className="mascot-motion">
+    <>
+      <div className={`mascot-motion state-${state}${moving ? " moving" : ""}`}>
         <div className="mascot-art" style={{ transform: flip ? "scaleX(-1)" : undefined }}>
-          {!pack || pack.builtin ? <CrabCanvas state={state} walk={walk} /> : <PackSprite pack={pack} state={state} walk={walk} />}
+          <PackSprite pack={pack} state={state} walk={walk} />
         </div>
       </div>
       {state === "waiting" && <div className="bubble alert">!</div>}
       {state === "sleeping" && <div className="bubble zzz">z</div>}
-      {state === "done" && (
-        <div className="sparkles" aria-hidden>
-          <i /> <i /> <i /> <i />
-        </div>
+    </>
+  );
+}
+
+export function Mascot({ pack, state, walk, gaze }: { pack: MascotPack | null; state: MascotState; walk: Walk; gaze: Gaze }) {
+  return (
+    <div className="mascot" style={{ width: BOX, height: BOX }}>
+      {!pack || pack.builtin ? (
+        <CrabCanvas state={state} walk={walk} gaze={gaze} />
+      ) : (
+        <PackMascot pack={pack} state={state} walk={walk} />
       )}
     </div>
   );
