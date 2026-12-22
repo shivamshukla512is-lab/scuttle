@@ -11,7 +11,7 @@ Scuttle sits just left of your system tray. It breathes while Claude is idle, sc
 
 ## Moods
 
-Scuttle acts out what Claude Code is doing: idle, thinking, working, waiting for you, done, error and asleep. When nothing is happening he waves, blows bubbles, dances, or watches your mouse go by, and he likes being petted (just hover). You can also drag him anywhere; he snaps to screen edges and back onto the taskbar.
+Scuttle acts out what Claude Code is doing: idle, thinking, working, waiting for you, done, error and asleep. When nothing is happening he waves, blows bubbles, dances, or watches your mouse go by, and he likes being petted (just hover). When things go quiet he yawns, tucks himself in under a patchwork quilt, and naps. You can also drag him anywhere; he snaps to screen edges and back onto the taskbar.
 
 <p align="center"><img src="docs/moods.gif" alt="The crab idle, thinking, working, waiting for you, done, tipped over on an error, asleep, and being petted" width="480"></p>
 

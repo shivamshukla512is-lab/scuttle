@@ -2,7 +2,7 @@
 // it does on its own when nothing is happening. Each takes seconds and returns a pose.
 
 import type { Gaze, MascotState, Walk } from "../types";
-import { REST, type Claw, type Effect, type Pose } from "./crabSprite";
+import { MATTRESS, REST, type Bed, type Claw, type Effect, type Pose } from "./crabSprite";
 
 const claw = (x: number, y: number, open = false): Claw => ({ x, y, open });
 const every = (t: number, seconds: number) => Math.floor(t / seconds);
@@ -10,6 +10,17 @@ const every = (t: number, seconds: number) => Math.floor(t / seconds);
 const arc = (p: number) => Math.sin(Math.PI * Math.min(1, Math.max(0, p)));
 /** Holds at 1 in the middle, with short ramps at both ends. */
 const hold = (p: number, ramp = 0.2) => Math.min(1, p / ramp, (1 - p) / ramp);
+
+/** 0 to 1 between two moments, easing in and out. */
+const ramp = (t: number, from: number, to: number) => {
+  const p = Math.min(1, Math.max(0, (t - from) / (to - from)));
+  return p * p * (3 - 2 * p);
+};
+/** Like `ramp`, but arrives with a small overshoot, for things that flop or drop into place. */
+const flop = (t: number, from: number, to: number) => {
+  const p = Math.min(1, Math.max(0, (t - from) / (to - from))) - 1;
+  return 1 + 2.7 * p * p * p + 1.7 * p * p;
+};
 
 // ── Idle: small one-off acts, each `p` = 0 → 1 over its own length ─────────────
 
@@ -52,14 +63,19 @@ export const ACTS: Record<string, Act> = {
     },
   },
   stretch: {
-    seconds: 2,
-    pose: (p) => ({
-      squat: p < 0.25 ? 1 : 0,
-      left: claw(1, -9 * hold(p, 0.3)),
-      right: claw(1, -9 * hold(p, 0.3)),
-      eyes: "closed",
-      mouth: p > 0.25 && p < 0.75 ? "oh" : "flat",
-    }),
+    seconds: 2.6,
+    pose: (p) => {
+      const reach = hold(p, 0.3);
+      // A little tremble at the top of a really good stretch.
+      const shake = p > 0.4 && p < 0.7 ? Math.sin(p * 160) * 0.4 : 0;
+      return {
+        squat: p < 0.2 ? 1.5 : -0.5 * reach,
+        left: claw(1 + shake, -9 * reach),
+        right: claw(1 - shake, -9 * reach),
+        eyes: p > 0.85 ? "happy" : "closed",
+        mouth: p > 0.25 && p < 0.75 ? "oh" : "smile",
+      };
+    },
   },
   dance: {
     seconds: 3.2,
@@ -88,13 +104,19 @@ export const ACTS: Record<string, Act> = {
       right: claw(0, -3 * arc(p)),
     }),
   },
+  // Nods off, sinking lower each time, then jolts awake.
   doze: {
-    seconds: 3,
-    pose: (p) => ({
-      eyes: p < 0.25 ? "half" : p < 0.72 ? "closed" : p < 0.86 ? "wide" : "open",
-      squat: p > 0.3 && p < 0.72 ? 1 : 0,
-      mouth: p < 0.72 ? "flat" : "oh",
-    }),
+    seconds: 4.6,
+    pose: (p) => {
+      const nod = p < 0.72 ? Math.abs(Math.sin(p * 9)) * (0.6 + p * 2) : 0;
+      return {
+        eyes: p < 0.2 ? "half" : p < 0.72 ? "closed" : p < 0.86 ? "wide" : "open",
+        squat: nod,
+        y: p > 0.72 && p < 0.8 ? -2 * arc((p - 0.72) / 0.08) : 0,
+        mouth: p < 0.72 ? "flat" : p < 0.86 ? "oh" : "smile",
+        effects: p > 0.35 && p < 0.7 ? [{ art: p > 0.5 ? "snoreBig" : "snoreSmall", x: 15, y: 17 + nod }] : [],
+      };
+    },
   },
 };
 
@@ -107,24 +129,32 @@ function blinking(t: number): boolean {
 }
 
 const breath = (t: number, seconds: number) => (t % seconds < seconds / 2 ? 0 : 1);
+/** A slow, even breath: 0 empty, 1 full. */
+const sigh = (t: number, seconds: number) => (1 - Math.cos((t / seconds) * Math.PI * 2)) / 2;
 
 const MOODS: Record<MascotState, (t: number) => Partial<Pose>> = {
   idle: (t) => {
-    const b = breath(t, 2.6);
-    return { left: claw(0, b * 0.5), right: claw(0, b * 0.5), eyes: blinking(t) ? "closed" : "open" };
+    const b = sigh(t, 3.2);
+    return { squat: 0.5 - 0.5 * b, left: claw(0, -b), right: claw(0, -b), eyes: blinking(t) ? "closed" : "open" };
   },
   // Claw to chin, watching the dots go by.
   thinking: (t) => ({
     look: { x: every(t, 2.4) % 2 ? 1 : -1, y: -1 },
     eyes: blinking(t) ? "closed" : "open",
     mouth: "flat",
-    right: claw(3, -1 + breath(t, 0.8) * 0.5),
-    effects: [0, 1, 2].filter((i) => t % 2 > 0.4 * (i + 1)).map((i) => ({ art: "dot" as const, x: 9 + i * 3, y: 5 })),
+    squat: 0.5 * sigh(t, 3),
+    // Taps its chin twice, then holds.
+    right: claw(3, -1 + (t % 2.4 < 0.8 ? Math.abs(Math.sin(t * 8)) : 0)),
+    // The dots roll like a wave.
+    effects: [0, 1, 2]
+      .filter((i) => t > 0.3 * (i + 1))
+      .map((i) => ({ art: "dot" as const, x: 8 + i * 4, y: 5 - 2 * Math.max(0, Math.sin(t * 4 - i * 0.9)) })),
   }),
   // Busy claws, tapping in turn.
   working: (t) => {
     const beat = every(t, 0.16) % 4;
     return {
+      squat: beat % 2 ? 0.5 : 0,
       left: claw(3, beat === 0 ? -2 : 1),
       right: claw(3, beat === 2 ? -2 : 1),
       look: { x: beat < 2 ? -1 : 1, y: 0 },
@@ -180,24 +210,86 @@ const MOODS: Record<MascotState, (t: number) => Partial<Pose>> = {
     mouth: "wobble",
     left: claw(0, -2 + breath(t, 0.5)),
     right: claw(0, -1 - breath(t, 0.5)),
+    // Seeing stars.
+    effects: [0, 1, 2].map((i) => {
+      const a = t * 2.6 + (i * Math.PI * 2) / 3;
+      return { art: Math.sin(a) > 0 ? ("star" as const) : ("twinkle" as const), x: 12 + 8 * Math.cos(a), y: 5 + 2 * Math.sin(a) };
+    }),
   }),
-  sleeping: (t) => {
-    const p = (t % 3.6) / 3.6;
-    const effects: Effect[] = [];
-    if (p > 0.1 && p < 0.85) effects.push({ art: "zSmall", x: 17 + 2 * p, y: 11 - 9 * p });
-    if (p > 0.4) effects.push({ art: "zBig", x: 20 + p, y: 10 - 10 * (p - 0.4) });
-    return {
-      legs: "tucked",
-      squat: 3,
-      y: 0,
-      eyes: "closed",
-      mouth: breath(t, 3.6) ? "flat" : "smile",
-      left: claw(2, 4 - breath(t, 3.6) * 0.5),
-      right: claw(2, 4 - breath(t, 3.6) * 0.5),
-      effects,
-    };
-  },
+  sleeping: (t) => (t < TUCKED_IN ? goingToBed(t) : napping(t - TUCKED_IN)),
 };
+
+/** Seconds from the first yawn to fast asleep. */
+const TUCKED_IN = 4.2;
+
+/** A big yawn, then pillow, blanket and nightcap, in that order. */
+function goingToBed(t: number): Partial<Pose> {
+  const yawn = t < 1.5 ? hold(t / 1.5, 0.35) : 0;
+  return {
+    eyes: t < 0.3 || (t > 1.5 && t < 2.3) ? "half" : "closed",
+    mouth: yawn > 0.5 ? "oh" : "flat",
+    left: claw(1, -7 * yawn),
+    right: claw(1, -5 * yawn),
+    squat: -0.5 * yawn + ramp(t, 1.9, 2.5),
+    y: -MATTRESS * ramp(t, 1.5, 1.9),
+    bed: {
+      pillow: flop(t, 1.5, 2),
+      blanket: flop(t, 2.4, 3.1),
+      cap: ramp(t, 3.3, 3.7),
+      breath: 0,
+      foot: false,
+    },
+  };
+}
+
+function napping(t: number): Partial<Pose> {
+  const BREATH = 4;
+  const b = sigh(t, BREATH);
+  const effects: Effect[] = [];
+  // Zs drift up while it breathes out; now and then a snore bubble grows instead.
+  const n = every(t, BREATH);
+  const p = (t % BREATH) / BREATH;
+  if (n % 4 === 3) {
+    if (p > 0.1 && p < 0.35) effects.push({ art: "snoreSmall", x: 14, y: 14 });
+    else if (p >= 0.35 && p < 0.8) effects.push({ art: "snoreBig", x: 14, y: 12 });
+    else if (p >= 0.8 && p < 0.86) effects.push({ art: "pop", x: 15, y: 13 });
+  } else {
+    if (p > 0.25) effects.push({ art: "zSmall", x: 2 + Math.sin(p * 7), y: 8 - 7 * (p - 0.25) });
+    if (p > 0.55) effects.push({ art: "zBig", x: 6 + Math.sin(p * 7), y: 5 - 10 * (p - 0.55) });
+  }
+  // Every so often a foot sneaks out, wiggles, and goes back in.
+  const beat = t % 23;
+  return {
+    legs: "tucked",
+    squat: 1 - b,
+    y: -MATTRESS,
+    eyes: "closed",
+    mouth: n % 4 === 3 && p < 0.86 ? "oh" : "smile",
+    bed: {
+      ...IN_BED,
+      breath: b,
+      foot: (beat > 14 && beat < 16) || (beat > 16.2 && beat < 17),
+    },
+    effects,
+  };
+}
+
+const IN_BED: Bed = { pillow: 1, blanket: 1, cap: 1, breath: 0, foot: false };
+/** Seconds to throw the covers off. */
+export const WAKING = 0.7;
+
+function wakingUp(t: number): Pose {
+  return {
+    ...REST,
+    squat: 1 - ramp(t, 0, 0.3),
+    y: -MATTRESS * (1 - ramp(t, 0.3, 0.6)),
+    eyes: t < 0.15 ? "half" : "wide",
+    mouth: "oh",
+    left: claw(0, -4 * arc(t / WAKING)),
+    right: claw(0, -4 * arc(t / WAKING)),
+    bed: { pillow: 1 - ramp(t, 0.25, 0.65), blanket: 1 - ramp(t, 0, 0.35), cap: 1 - ramp(t, 0.1, 0.5), breath: 0, foot: false },
+  };
+}
 
 export interface Scene {
   state: MascotState;
@@ -211,6 +303,8 @@ export interface Scene {
   petted: number | null;
   /** Seconds since landing from a drop or a fall. */
   landed: number;
+  /** Seconds since it was last asleep. */
+  woke: number;
 }
 
 /** The pose for this instant. Being carried beats walking, which beats the mood. */
@@ -227,7 +321,22 @@ export function poseFor(s: Scene): Pose {
       right: claw(1, -8 - Math.sin(t * 18) * 0.7, true),
     };
   }
-  if (s.landed < 0.18) return { ...REST, squat: 2, eyes: "closed", left: claw(0, 2), right: claw(0, 2) };
+  if (s.landed < 0.4) {
+    // Lands with a squash and kicks up a little dust.
+    const p = s.landed / 0.4;
+    return {
+      ...REST,
+      squat: p < 0.45 ? 2 : 2 * (1 - ramp(p, 0.45, 1)),
+      eyes: p < 0.6 ? "closed" : "open",
+      left: claw(0, 2 * (1 - p)),
+      right: claw(0, 2 * (1 - p)),
+      effects: [
+        { art: p < 0.5 ? "dustBig" : "dust", x: 3 - 3 * p, y: 24 - 2 * p },
+        { art: p < 0.5 ? "dustBig" : "dust", x: 20 + 3 * p, y: 24 - 2 * p },
+      ],
+    };
+  }
+  if (s.woke < WAKING && walk.mode === "still" && state !== "sleeping") return wakingUp(s.woke);
   if (walk.mode === "walk") {
     const step = every(t, 0.09);
     return {
@@ -243,6 +352,11 @@ export function poseFor(s: Scene): Pose {
   }
 
   const pose: Pose = { ...REST, ...MOODS[state](t) };
+  // Petting a sleeping crab doesn't wake it. It just has a nicer dream.
+  if (state === "sleeping" && s.petted != null && t > TUCKED_IN) {
+    const p = (s.petted % 2.4) / 2.4;
+    return { ...pose, eyes: "happy", mouth: "smile", effects: [{ art: "heart", x: 3 + Math.sin(p * 8), y: 7 - 7 * p }] };
+  }
   if (state !== "idle") return pose;
   if (s.petted != null) {
     const p = (s.petted % 1.6) / 1.6;
@@ -256,4 +370,27 @@ export function poseFor(s: Scene): Pose {
   }
   if (s.act) return { ...pose, ...ACTS[s.act.name].pose(s.act.p) };
   return { ...pose, look: gaze };
+}
+
+/** Eases claws and body from one pose to the next, so changing moods never snaps. */
+export class Smoother {
+  private last: { t: number; pose: Pose } | null = null;
+
+  ease(pose: Pose, t: number): Pose {
+    const last = this.last;
+    // Falling, tipping over and long gaps should be sudden.
+    if (last && t - last.t < 0.25 && last.pose.flipped === pose.flipped && last.pose.legs !== "dangle") {
+      const k = 1 - Math.exp(-22 * (t - last.t));
+      const mix = (from: number, to: number) => (Math.abs(to - from) < 0.05 ? to : from + (to - from) * k);
+      const arm = (from: Claw, to: Claw): Claw => ({ x: mix(from.x, to.x), y: mix(from.y, to.y), open: to.open });
+      pose = {
+        ...pose,
+        squat: mix(last.pose.squat, pose.squat),
+        left: arm(last.pose.left, pose.left),
+        right: arm(last.pose.right, pose.right),
+      };
+    }
+    this.last = { t, pose };
+    return pose;
+  }
 }

@@ -18,6 +18,16 @@ export const PALETTE: Record<string, string> = {
   y: "#ffd166", // yellow (alerts, confetti)
   g: "#7cc4b4", // sea glass (matches the card)
   c: "#d9eef5", // bubbles and Zs
+  // Bedding
+  e: "#39766d", // nightcap edge
+  G: "#a5dccf", // nightcap stripes
+  n: "#fff1dc", // pillow, quilt hem and patches
+  q: "#6d4038", // quilt seams
+  a: "#edb552", // quilt: mustard
+  u: "#8a5678", // quilt: plum
+  U: "#a87296", // quilt: plum dots
+  t: "#c9a88b", // pillow edge
+  m: "#e8d3b8", // pillow shade
 };
 
 export type Eyes = "open" | "wide" | "half" | "closed" | "happy" | "dizzy";
@@ -29,6 +39,20 @@ export interface Claw {
   x: number;
   y: number;
   open: boolean;
+}
+
+/** How far a made bed lifts the crab, in art px. */
+export const MATTRESS = 3;
+
+/** Bedtime things. Each goes from 0 (put away) to 1 (in place). */
+export interface Bed {
+  pillow: number;
+  blanket: number;
+  cap: number;
+  /** How far up the blanket is lifted by a breath, in art px. */
+  breath: number;
+  /** A foot has found its way out from under the blanket. */
+  foot: boolean;
 }
 
 /** A little extra drawn around the crab. */
@@ -55,6 +79,7 @@ export interface Pose {
   step: number;
   /** On its back. */
   flipped: boolean;
+  bed: Bed | null;
   effects: Effect[];
 }
 
@@ -70,6 +95,7 @@ export const REST: Pose = {
   legs: "stand",
   step: 0,
   flipped: false,
+  bed: null,
   effects: [],
 };
 
@@ -89,8 +115,7 @@ const CLAW_SHUT = [".oooo.", "ohsoso", "ohsoso", "osssdo", ".osdo.", "..oo.."];
 const CLAW_OPEN = [".oo...", "oho.oo", "ohsoso", "osssdo", ".osdo.", "..oo.."];
 
 const EYE_FRAME = [".oooo.", "owwwwo", "owwwwo", "owwwwo", "owwwwo", ".oooo."];
-const EYE_CHEER = [".oooo.", "osssso", "osssso", "osssso", "osssso", ".ssss."];
-const EYE_LID = ["......", ".oooo.", "osssso", "osssso", "osssso", ".ssss."];
+const EYE_LID = [".oooo.", "osssso", "osssso", "osssso", "osssso", ".ssss."];
 
 const MOUTHS: Record<Mouth, string[]> = {
   smile: ["o..o", ".oo."],
@@ -99,6 +124,47 @@ const MOUTHS: Record<Mouth, string[]> = {
   grin: ["oooo", ".pp."],
   wobble: [".o.o", "o.o."],
 };
+
+const PILLOW = [
+  "..tttttttttttttttttttt..",
+  ".tnnnnnnnnnnnnnnnnnnnnt.",
+  "tnnnnnnnnnnnnnnnnnnnnnnt",
+  "tnnnnnnnnnnnnnnnnnnnnnnt",
+  "tnnnnnnnnnnnnnnnnnnnnmmt",
+  "tnnnnnnnnnnnnnnnnnnnnmmt",
+  "tnnnnnnnnnnnnnnnnnnnmmmt",
+  "tnnnnnnnnnnnnnnnnnnmmmmt",
+  ".tmmmmmmmmmmmmmmmmmmmmt.",
+];
+
+/** A patchwork quilt. The bottom rows only show while a breath lifts it. */
+const BLANKET = [
+  "...qqqqqqqqqqqqqqqqqqqq...",
+  ".qqnnnnnnnnnnnnnnnnnnnnqq.",
+  "qnnmnnmnnmnnmnnmnnmnnmnnnq",
+  "qaaaaaaggggggnnnnnnuuuuuuq",
+  "qanaanaGGGGGGnpnpnnuUuuUuq",
+  "qaaaaaaggggggnpppnnuuuuuuq",
+  "qaanaanGGGGGGnnpnnnuuUuuUq",
+  "qnnnnnnuuuuuuaaaaaaggggggq",
+  "qnpnpnnuUuuUuanaanaGGGGGGq",
+  "qnpppnnuuuuuuaaaaaaggggggq",
+  "qnnpnnnuuUuuUaanaanGGGGGGq",
+  "qggggggnnnnnnuuuuuuaaaaaaq",
+];
+
+/** Claw tips tucked over the top of the blanket. */
+const TUCKED_CLAW = [".oo.o.", "ohsoso", "osssso", ".oooo."];
+
+const NIGHTCAP = [
+  "...eeee....",
+  "..eggGGee..",
+  ".eggGGgggee",
+  ".egGGggeenn",
+  "onnnnnnonnn",
+  "onnnnnmo.n.",
+  ".oooooo....",
+];
 
 export const EFFECTS = {
   bang: ["yy", "yy", "yy", "..", "yy"],
@@ -113,6 +179,12 @@ export const EFFECTS = {
   confettiG: ["g"],
   confettiP: ["p"],
   sweat: ["c", "c"],
+  star: [".y.", "yyy", ".y."],
+  twinkle: ["y"],
+  dustBig: [".n.", "nnn"],
+  dust: ["nn"],
+  snoreSmall: [".c.", "c.c", ".c."],
+  snoreBig: [".ccc.", "cn..c", "c...c", "c...c", ".ccc."],
 } as const;
 
 type Plot = (x: number, y: number, colour: string) => void;
@@ -164,10 +236,10 @@ function drawEye(plot: Plot, pose: Pose, x: number, y: number) {
   switch (pose.eyes) {
     case "closed":
       stamp(plot, EYE_LID, x, y);
-      stamp(plot, ["oooo"], x + 1, y + 3);
+      stamp(plot, ["o..o", ".oo."], x + 1, y + 2);
       return;
     case "happy":
-      stamp(plot, EYE_CHEER, x, y);
+      stamp(plot, EYE_LID, x, y);
       stamp(plot, [".oo.", "o..o"], x + 1, y + 2);
       return;
     case "dizzy":
@@ -211,17 +283,41 @@ export function drawCrab(ctx: CanvasRenderingContext2D, pose: Pose, cell: number
   // On its back, the same crab is drawn upside down on the same ground line.
   const crab: Plot = (x, y, c) => rect(x + pose.x, (pose.flipped ? 36 - y : y) + pose.y, c);
 
+  const bed = pose.bed;
+  // Bedding slides up from behind the taskbar's edge, and back down again.
+  if (bed && bed.pillow > 0) stamp(rect, PILLOW, 1, 12 + 14 * (1 - bed.pillow));
+
   const top = BODY_Y + pose.squat;
   drawLegs(crab, pose);
-  drawArm(crab, pose.left, top, true);
-  drawArm(crab, pose.right, top, false);
+  // Once the blanket is up, the arms are under it and only the claw tips show.
+  const tucked = !!bed && bed.blanket > 0.6;
+  if (!tucked) {
+    drawArm(crab, pose.left, top, true);
+    drawArm(crab, pose.right, top, false);
+  }
   stamp(crab, BODY, BODY_X, top);
   drawEye(crab, pose, 6, top - 4);
   drawEye(crab, pose, 14, top - 4);
   stamp(crab, ["rr"], 7, top + 4);
   stamp(crab, ["rr"], 17, top + 4);
   stamp(crab, MOUTHS[pose.mouth], 11, top + 4);
-  stamp(crab, pose.left.open ? CLAW_OPEN : CLAW_SHUT, pose.left.x, BODY_Y + 1 + pose.left.y);
-  stamp(crab, pose.right.open ? CLAW_OPEN : CLAW_SHUT, ART_W - 6 - pose.right.x, BODY_Y + 1 + pose.right.y, true);
+  if (!tucked) {
+    stamp(crab, pose.left.open ? CLAW_OPEN : CLAW_SHUT, pose.left.x, BODY_Y + 1 + pose.left.y);
+    stamp(crab, pose.right.open ? CLAW_OPEN : CLAW_SHUT, ART_W - 6 - pose.right.x, BODY_Y + 1 + pose.right.y, true);
+  }
+
+  if (bed) {
+    // The nightcap drops onto one eye, a little crooked.
+    if (bed.cap > 0) stamp(crab, NIGHTCAP, 13, top - 9 - 20 * (1 - bed.cap));
+    if (bed.blanket > 0) {
+      const y = 18.5 + 8 * (1 - bed.blanket) - bed.breath;
+      stamp(rect, BLANKET, 0, y);
+      if (tucked) {
+        stamp(rect, TUCKED_CLAW, 4, y - 1);
+        stamp(rect, TUCKED_CLAW, 16, y - 1, true);
+      }
+      if (bed.foot) stamp(rect, ["dd.", ".dd", "..o"], 23, 21);
+    }
+  }
   for (const e of pose.effects) stamp(rect, EFFECTS[e.art], e.x, e.y);
 }

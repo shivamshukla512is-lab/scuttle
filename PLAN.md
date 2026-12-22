@@ -206,8 +206,8 @@ scuttle/
 | Working | strolls along the taskbar with breaks, tapping its claws when it stops |
 | Waiting | hops and waves both claws under a "!" |
 | Done | jumps with pixel confetti |
-| Error | tipped on its back, legs kicking |
-| Sleeping | tucked in, "z z z" |
+| Error | tipped on its back, legs kicking, seeing stars |
+| Sleeping | yawns, gets pillow, quilt and nightcap, then naps: the quilt rises with each breath, "z z z", a snore bubble, a foot poking out |
 
 Sprites start as code-generated pixel grids, so they're easy to tweak and the sources live in the repo.
 

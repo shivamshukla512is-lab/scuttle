@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Mascot, BOX } from "./mascot/Mascot";
+import { WAKING } from "./mascot/crabMoves";
 import { HudCard } from "./components/HudCard";
 import type { Layout, LiveDto, MascotPack, MascotState, PendingApproval, Settings, Walk, Gaze } from "./types";
 
@@ -112,12 +113,18 @@ export default function App() {
       : null;
 
   // ── Tell Rust what the mascot is doing (walk along the taskbar / stay visible over fullscreen) ──
+  const lastState = useRef(state);
   useEffect(() => {
     if (!IN_TAURI) return;
-    invoke("set_activity", {
-      walking: state === "thinking" || state === "working",
-      alert: state === "waiting" || state === "error",
-    });
+    const wasAsleep = lastState.current === "sleeping";
+    lastState.current = state;
+    const walking = state === "thinking" || state === "working";
+    const alert = state === "waiting" || state === "error";
+    invoke("set_activity", { walking: walking && !wasAsleep, alert });
+    if (!walking || !wasAsleep) return;
+    // Time to throw the covers off before setting out.
+    const t = window.setTimeout(() => invoke("set_activity", { walking, alert }), WAKING * 1000);
+    return () => window.clearTimeout(t);
   }, [state]);
 
   // A previewed "done" celebrates for a few seconds, then hands back to live.

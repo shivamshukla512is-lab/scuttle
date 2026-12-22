@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { Gaze, MascotPack, MascotState, PackState, StateAsset, Walk } from "../types";
 import { ART_W, drawCrab } from "./crabSprite";
-import { ACTS, poseFor } from "./crabMoves";
+import { ACTS, Smoother, poseFor } from "./crabMoves";
 
 /** Box the mascot is drawn in (logical px). Matches CRAB_LOGICAL on the Rust side. */
 export const BOX = 64;
@@ -63,6 +63,8 @@ function CrabCanvas({ state, walk, gaze }: { state: MascotState; walk: Walk; gaz
     let mood = now.current.state;
     let moodSince = performance.now() / 1000;
     let landedAt = -10;
+    let asleepAt = -10;
+    const smoother = new Smoother();
     let wasInAir = false;
     let act: { name: string; since: number } | null = null;
     let actDue = moodSince + 2;
@@ -75,6 +77,7 @@ function CrabCanvas({ state, walk, gaze }: { state: MascotState; walk: Walk; gaz
         moodSince = t;
         act = null;
       }
+      if (state === "sleeping") asleepAt = t;
       const inAir = walk.mode === "carried" || walk.mode === "fall";
       if (wasInAir && !inAir) landedAt = t;
       wasInAir = inAir;
@@ -86,21 +89,22 @@ function CrabCanvas({ state, walk, gaze }: { state: MascotState; walk: Walk; gaz
         act = { name: ACT_NAMES[Math.floor(Math.random() * ACT_NAMES.length)], since: t };
       }
 
-      const pose = poseFor({
+      const pose = smoother.ease(poseFor({
         state,
-        t: STILL.matches ? 1 : t - moodSince,
+        t: STILL.matches ? 5 : t - moodSince,
         walk,
         gaze,
         act: act && { name: act.name, p: (t - act.since) / ACTS[act.name].seconds },
         petted: pettedAt.current == null ? null : t - pettedAt.current,
         landed: t - landedAt,
-      });
+        woke: STILL.matches ? 10 : t - asleepAt,
+      }), t);
       const key = JSON.stringify(pose);
       if (key !== drawn) {
         drawn = key;
         drawCrab(ctx, pose, cell);
       }
-      timer = window.setTimeout(tick, state === "sleeping" && walk.mode === "still" ? 66 : 16);
+      timer = window.setTimeout(tick, state === "sleeping" && walk.mode === "still" ? 33 : 16);
     };
     tick();
     return () => window.clearTimeout(timer);
