@@ -30,7 +30,7 @@ const PREVIEW_LIVE: LiveDto = {
   session: {
     id: "preview", project: "scuttle", state: "working", model: "Opus 5.5", effort: "medium",
     contextUsed: 163_000, contextMax: 200_000, written: 83_000, costUsd: null, pending: null,
-    queued: ["Update the README with the new screenshots"], hooked: true, updatedMs: 0,
+    queued: ["Update the README with the new screenshots"], hooked: true, app: false, updatedMs: 0,
   },
   statuslineSeen: true,
   fiveHourForecast: { runsOutAt: Date.now() / 1000 + 40 * 60, warn: true },

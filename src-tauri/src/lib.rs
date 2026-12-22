@@ -1,6 +1,7 @@
 mod claude;
 mod config;
 mod connect;
+mod desktop;
 mod forecast;
 mod geometry;
 mod live;
@@ -544,6 +545,7 @@ pub fn run() {
                 let _ = set_claude_connected(app.handle(), true);
             }
             live::start_poller(app.handle().clone());
+            desktop::start(app.handle().clone());
 
             tray::build(app.handle())?;
 

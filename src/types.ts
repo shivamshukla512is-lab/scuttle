@@ -88,6 +88,8 @@ export interface LiveSession {
   queued: string[];
   /** False = no hooks yet, the state is a guess from the transcript. */
   hooked: boolean;
+  /** The Claude desktop app, not a Claude Code session: a state, but no numbers. */
+  app: boolean;
   updatedMs: number;
 }
 

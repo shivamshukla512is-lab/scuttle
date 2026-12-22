@@ -19,6 +19,8 @@ pub struct Config {
     pub claude_connected: bool,
     /// Show Allow/Deny buttons for Claude Code permission prompts.
     pub approvals: bool,
+    /// Show what the Claude desktop app is doing too (see desktop.rs).
+    pub follow_app: bool,
 }
 
 impl Default for Config {
@@ -30,6 +32,7 @@ impl Default for Config {
             debug: cfg!(debug_assertions),
             claude_connected: false,
             approvals: true,
+            follow_app: true,
         }
     }
 }

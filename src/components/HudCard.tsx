@@ -126,20 +126,24 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
 
       {s ? (
         <dl className="rows">
-          <dt>Context</dt>
-          {max ? (
+          {!s.app && (
             <>
-              <dd className="bar-cell">
-                <PixelBar pct={ctxPct} tone={toneFor(ctxPct)} />
-              </dd>
-              <dd className="num">
-                {fmtTokens(used)} of {fmtTokens(max)}
-              </dd>
+              <dt>Context</dt>
+              {max ? (
+                <>
+                  <dd className="bar-cell">
+                    <PixelBar pct={ctxPct} tone={toneFor(ctxPct)} />
+                  </dd>
+                  <dd className="num">
+                    {fmtTokens(used)} of {fmtTokens(max)}
+                  </dd>
+                </>
+              ) : (
+                <dd className="num wide" title="Claude Code reports the window size after its next reply">
+                  {fmtTokens(used)} used
+                </dd>
+              )}
             </>
-          ) : (
-            <dd className="num wide" title="Claude Code reports the window size after its next reply">
-              {fmtTokens(used)} used
-            </dd>
           )}
 
           {u?.fiveHourUsed != null && (
@@ -165,8 +169,12 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
             </>
           )}
 
-          <dt>Written</dt>
-          <dd className="num wide">{fmtTokens(s.written)} tokens</dd>
+          {!s.app && (
+            <>
+              <dt>Written</dt>
+              <dd className="num wide">{fmtTokens(s.written)} tokens</dd>
+            </>
+          )}
         </dl>
       ) : (
         <p className="quiet">
@@ -184,14 +192,14 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
       {u?.fiveHourResets && s && (
         <p className="quiet small">5-hour limit resets {fmtReset(u.fiveHourResets)}.</p>
       )}
-      {s && live?.connected && !u && !live.statuslineSeen && (
+      {s && !s.app && live?.connected && !u && !live.statuslineSeen && (
         <p className="quiet small">Usage limits show up when you use Claude Code in a terminal.</p>
       )}
 
       {live && !live.connected && (
         <div className="connect">
           <p className="quiet">
-            {s && !s.hooked ? "These numbers come from the session log. Connect to see what Claude is doing live." : "Connect to see what Claude is doing live."}
+            {s?.app ? "Connect to follow Claude Code too." : s && !s.hooked ? "These numbers come from the session log. Connect to see what Claude is doing live." : "Connect to see what Claude is doing live."}
           </p>
           <button className="btn primary" onClick={onConnect}>
             Connect

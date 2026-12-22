@@ -44,6 +44,8 @@ pub struct Session {
     pub queued: Vec<String>,
     /// True once we've received a hook event (exact states). False = guessing from the transcript.
     pub hooked: bool,
+    /// This is the Claude desktop app (see desktop.rs), not a Claude Code session.
+    pub app: bool,
     /// Milliseconds since the Unix epoch of the last activity.
     pub updated_ms: u64,
 

@@ -21,6 +21,8 @@ const FORGET_MS: u64 = 30 * 60 * 1000;
 const SLEEP_MS: u64 = 10 * 60 * 1000;
 /// Without hooks, a transcript written within this window counts as "working".
 const ACTIVE_MS: u64 = 4000;
+/// A busy Claude Code session outranks the desktop app if it was heard from this recently.
+const CODE_FIRST_MS: u64 = 2 * 60 * 1000;
 /// How long Scuttle holds a permission request for you before letting Claude Code ask instead.
 pub const APPROVAL_HOLD: Duration = Duration::from_secs(30);
 
@@ -186,6 +188,7 @@ fn mtime_ms(p: &Path) -> Option<u64> {
 }
 
 /// The session the HUD should show: anything needing attention first, then the most recent.
+/// The desktop app only gets its turn when Claude Code isn't busy, since it has less to show.
 fn pick(inner: &LiveInner) -> Option<&Session> {
     let urgent = |s: &&Session| s.state == "waiting" || s.state == "error";
     inner
@@ -193,6 +196,13 @@ fn pick(inner: &LiveInner) -> Option<&Session> {
         .values()
         .filter(urgent)
         .max_by_key(|s| s.updated_ms)
+        .or_else(|| {
+            let recent = now_ms().saturating_sub(CODE_FIRST_MS);
+            let busy = |s: &&Session| {
+                !s.app && s.updated_ms > recent && (s.state == "thinking" || s.state == "working")
+            };
+            inner.sessions.values().filter(busy).max_by_key(|s| s.updated_ms)
+        })
         .or_else(|| inner.sessions.values().max_by_key(|s| s.updated_ms))
 }
 
@@ -229,7 +239,7 @@ pub fn queue_task(live: &Live, session: &str, task: &str) -> bool {
     let task = task.trim();
     let mut inner = live.inner.lock().unwrap();
     let Some(s) = inner.sessions.get_mut(session) else { return false };
-    if task.is_empty() || task.chars().count() > MAX_TASK_CHARS || s.queued.len() >= MAX_QUEUED {
+    if s.app || task.is_empty() || task.chars().count() > MAX_TASK_CHARS || s.queued.len() >= MAX_QUEUED {
         return false;
     }
     s.queued.push(task.into());
@@ -684,6 +694,24 @@ mod tests {
             assert!(t.elapsed() < Duration::from_secs(3), "request was never held");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn busy_claude_code_comes_before_the_desktop_app() {
+        let live = Live::new(PathBuf::from("/nonexistent"), None);
+        let now = now_ms();
+        let add = |id: &str, app: bool, state: &str, updated_ms: u64| {
+            let s = Session { app, state: state.into(), updated_ms, ..Session::new(id) };
+            live.inner.lock().unwrap().sessions.insert(id.into(), s);
+        };
+        add("app", true, "thinking", now);
+        add("code", false, "working", now - 5_000);
+        assert_eq!(live.dto().session.unwrap().id, "code");
+        add("code", false, "idle", now - 5_000);
+        assert_eq!(live.dto().session.unwrap().id, "app");
+        // Interrupted long ago and never said so
+        add("code", false, "working", now - CODE_FIRST_MS - 1);
+        assert_eq!(live.dto().session.unwrap().id, "app");
     }
 
     #[test]
