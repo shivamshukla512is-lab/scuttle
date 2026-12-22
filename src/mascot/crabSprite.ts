@@ -77,10 +77,10 @@ export interface Pose {
   legs: Legs;
   /** Step in the leg cycle. */
   step: number;
-  /** On its back. */
-  flipped: boolean;
   bed: Bed | null;
   effects: Effect[];
+  /** Something it's wearing or using, drawn with the crab so it moves along. */
+  prop: "laptop" | "partyHat" | "plaster" | null;
 }
 
 export const REST: Pose = {
@@ -94,8 +94,8 @@ export const REST: Pose = {
   right: { x: 0, y: 0, open: false },
   legs: "stand",
   step: 0,
-  flipped: false,
   bed: null,
+  prop: null,
   effects: [],
 };
 
@@ -166,7 +166,45 @@ const NIGHTCAP = [
   ".oooooo....",
 ];
 
+/** Seen from behind, with a heart where the logo goes. */
+const LAPTOP = [
+  "eeeeeeeeeeee",
+  "egggggggggge",
+  "egggpggpggge",
+  "egggppppggge",
+  "eggggppgggge",
+  "egggggggggge",
+  "GGGGGGGGGGGG",
+];
+const PARTY_HAT = ["..p..", ".ppp.", "..y..", ".gyg.", ".yyy.", "gyygy", "nnnnn"];
+const PLASTER = ["n..n", ".nn.", "n..n"];
+
 export const EFFECTS = {
+  cloud: [
+    "...ccccc...",
+    ".cccwwwccc.",
+    "ccwwwwwwwcc",
+    "cwwwwwwwwwc",
+    "ccwwwwwwwcc",
+    ".ccccccccc.",
+  ],
+  puff: ["cc"],
+  say: [
+    ".nnnnnn.",
+    "nnnssnnn",
+    "nnnssnnn",
+    "nnnssnnn",
+    "nnnnnnnn",
+    "nnnssnnn",
+    ".nnnnnn.",
+    "...nn...",
+  ],
+  bulb: [".yy.", "yyyy", "yyyy", ".tt."],
+  key: ["u"],
+  note: [".gg", ".g.", "gg."],
+  noteTwo: [".aaaa", ".a..a", "aa.aa"],
+  tear: ["c", "c"],
+  heartBig: [".p.p.", "ppppp", "ppppp", ".ppp.", "..p.."],
   bang: ["yy", "yy", "yy", "..", "yy"],
   zBig: ["cccc", "..c.", ".c..", "cccc"],
   zSmall: ["ccc", ".c.", "ccc"],
@@ -243,8 +281,9 @@ function drawEye(plot: Plot, pose: Pose, x: number, y: number) {
       stamp(plot, [".oo.", "o..o"], x + 1, y + 2);
       return;
     case "dizzy":
-      stamp(plot, EYE_FRAME, x, y);
-      stamp(plot, ["k..k", ".kk.", ".kk.", "k..k"], x + 1, y + 1);
+      // > <
+      stamp(plot, EYE_LID, x, y);
+      stamp(plot, ["oo..", "..oo", "oo.."], x + 1, y + 1, x > ART_W / 2);
       return;
   }
   stamp(plot, EYE_FRAME, x, y);
@@ -280,8 +319,7 @@ export function drawCrab(ctx: CanvasRenderingContext2D, pose: Pose, cell: number
     ctx.fillStyle = c;
     ctx.fillRect(ox + Math.round(x * cell), oy + Math.round(y * cell), cell, cell);
   };
-  // On its back, the same crab is drawn upside down on the same ground line.
-  const crab: Plot = (x, y, c) => rect(x + pose.x, (pose.flipped ? 36 - y : y) + pose.y, c);
+  const crab: Plot = (x, y, c) => rect(x + pose.x, y + pose.y, c);
 
   const bed = pose.bed;
   // Bedding slides up from behind the taskbar's edge, and back down again.
@@ -305,6 +343,10 @@ export function drawCrab(ctx: CanvasRenderingContext2D, pose: Pose, cell: number
     stamp(crab, pose.left.open ? CLAW_OPEN : CLAW_SHUT, pose.left.x, BODY_Y + 1 + pose.left.y);
     stamp(crab, pose.right.open ? CLAW_OPEN : CLAW_SHUT, ART_W - 6 - pose.right.x, BODY_Y + 1 + pose.right.y, true);
   }
+
+  if (pose.prop === "partyHat") stamp(crab, PARTY_HAT, 15, top - 10);
+  if (pose.prop === "plaster") stamp(crab, PLASTER, 11, top);
+  if (pose.prop === "laptop") stamp(rect, LAPTOP, 7, 19);
 
   if (bed) {
     // The nightcap drops onto one eye, a little crooked.

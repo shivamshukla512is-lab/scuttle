@@ -475,7 +475,7 @@ mod tests {
         let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/pixel-crab-pack");
         let p = load_dir(&d, "pixel-crab-pack").unwrap();
         assert_eq!(p.name, "Pixel Crab (example pack)");
-        assert_eq!(p.states["walk"].frames, Some(2));
-        assert_eq!(p.states["idle"].frames, Some(4));
+        assert_eq!(p.states["walk"].frames, Some(6));
+        assert_eq!(p.states["idle"].frames, Some(12));
     }
 }

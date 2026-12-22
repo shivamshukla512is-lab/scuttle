@@ -37,6 +37,7 @@ export const ACTS: Record<string, Act> = {
   snip: {
     seconds: 1.4,
     pose: (p) => ({
+      mouth: "smile",
       left: claw(0, -3 * hold(p), every(p, 0.125) % 2 === 1),
       right: claw(0, -3 * hold(p), every(p, 0.125) % 2 === 0),
       look: { x: p < 0.5 ? -1 : 1, y: 0 },
@@ -48,6 +49,8 @@ export const ACTS: Record<string, Act> = {
       right: claw(Math.sin(p * Math.PI * 8) * hold(p), -9 * hold(p), true),
       eyes: "happy",
       mouth: "grin",
+      squat: Math.sin(p * Math.PI * 8) > 0 ? 0.5 : 0,
+      effects: p > 0.25 && p < 0.85 ? [{ art: every(p, 0.15) % 2 ? "star" : "twinkle", x: 1, y: 7 }] : [],
     }),
   },
   bubble: {
@@ -91,6 +94,10 @@ export const ACTS: Record<string, Act> = {
         step: beat,
         eyes: "happy",
         mouth: "grin",
+        effects: [
+          { art: "note", x: 1 + (beat % 3), y: 8 - ((p * 24) % 8) },
+          { art: "noteTwo", x: 20 - (beat % 3), y: 8 - ((p * 24 + 4) % 8) },
+        ],
       };
     },
   },
@@ -102,6 +109,8 @@ export const ACTS: Record<string, Act> = {
       legs: p > 0.2 && p < 0.8 ? "dangle" : "stand",
       left: claw(0, -3 * arc(p)),
       right: claw(0, -3 * arc(p)),
+      eyes: p > 0.25 && p < 0.75 ? "happy" : "open",
+      mouth: "grin",
     }),
   },
   // Nods off, sinking lower each time, then jolts awake.
@@ -128,38 +137,53 @@ function blinking(t: number): boolean {
   return beat < 0.12 || (beat > 3.1 && beat < 3.22) || (beat > 3.36 && beat < 3.46);
 }
 
-const breath = (t: number, seconds: number) => (t % seconds < seconds / 2 ? 0 : 1);
 /** A slow, even breath: 0 empty, 1 full. */
 const sigh = (t: number, seconds: number) => (1 - Math.cos((t / seconds) * Math.PI * 2)) / 2;
 
 const MOODS: Record<MascotState, (t: number) => Partial<Pose>> = {
   idle: (t) => {
     const b = sigh(t, 3.2);
-    return { squat: 0.5 - 0.5 * b, left: claw(0, -b), right: claw(0, -b), eyes: blinking(t) ? "closed" : "open" };
+    return { squat: 1 - b, left: claw(0, -b), right: claw(0, -b), eyes: blinking(t) ? "closed" : "open" };
   },
-  // Claw to chin, watching the dots go by.
-  thinking: (t) => ({
-    look: { x: every(t, 2.4) % 2 ? 1 : -1, y: -1 },
-    eyes: blinking(t) ? "closed" : "open",
-    mouth: "flat",
-    squat: 0.5 * sigh(t, 3),
-    // Taps its chin twice, then holds.
-    right: claw(3, -1 + (t % 2.4 < 0.8 ? Math.abs(Math.sin(t * 8)) : 0)),
-    // The dots roll like a wave.
-    effects: [0, 1, 2]
-      .filter((i) => t > 0.3 * (i + 1))
-      .map((i) => ({ art: "dot" as const, x: 8 + i * 4, y: 5 - 2 * Math.max(0, Math.sin(t * 4 - i * 0.9)) })),
-  }),
-  // Busy claws, tapping in turn.
+  // Claw to chin, with a thought cloud that ends in a bright idea.
+  thinking: (t) => {
+    const p = t % 4.8;
+    const idea = p > 3.4;
+    const effects: Effect[] = [];
+    if (t > 0.3) effects.push({ art: "puff", x: 17, y: 9 });
+    if (t > 0.6) {
+      effects.push({ art: "cloud", x: 13, y: 1 + 0.5 * Math.sin(t * 2) });
+      if (idea) effects.push({ art: "bulb", x: 17, y: 2 + 0.5 * Math.sin(t * 2) });
+      else {
+        for (let i = 0; i < 3; i++) {
+          if (p > 0.6 + i * 0.5) effects.push({ art: "key", x: 16 + i * 2, y: 4 - Math.max(0, Math.sin(t * 4 - i * 0.9)) });
+        }
+      }
+    }
+    return {
+      look: { x: 1, y: -1 },
+      eyes: blinking(t) ? "closed" : "open",
+      mouth: idea ? "smile" : "flat",
+      squat: idea ? 0 : 0.5 + 0.5 * sigh(t, 3),
+      // Taps its chin twice, then holds.
+      left: claw(3, -1 + (t % 2.4 < 0.8 ? Math.abs(Math.sin(t * 8)) : 0)),
+      effects,
+    };
+  },
+  // Typing away on a tiny laptop, with a peek at you now and then.
   working: (t) => {
-    const beat = every(t, 0.16) % 4;
+    const beat = every(t, 0.14) % 4;
+    const peek = t % 6 > 5;
     return {
       squat: beat % 2 ? 0.5 : 0,
-      left: claw(3, beat === 0 ? -2 : 1),
-      right: claw(3, beat === 2 ? -2 : 1),
-      look: { x: beat < 2 ? -1 : 1, y: 0 },
+      y: -2,
+      left: claw(2, peek ? 2 : beat === 0 ? 1 : 3),
+      right: claw(2, peek ? 2 : beat === 2 ? 1 : 3),
+      look: { x: peek ? 0 : beat < 2 ? -1 : 1, y: 0 },
       eyes: blinking(t) ? "closed" : "open",
-      mouth: "flat",
+      mouth: "smile",
+      prop: "laptop",
+      effects: peek ? [] : [{ art: every(t, 1.4) % 2 ? "note" : "noteTwo", x: 21 + Math.sin(t * 5), y: 8 - ((t % 1.4) / 1.4) * 7 }],
     };
   },
   // Hop, hop, then wave at you.
@@ -174,7 +198,7 @@ const MOODS: Record<MascotState, (t: number) => Partial<Pose>> = {
       left: claw(1 + wag, -8, true),
       right: claw(1 - wag, -8, true),
       mouth: "oh",
-      effects: [{ art: "bang", x: 12, y: (p < 1 ? 5 - 4 * hop : 5) - 1 }],
+      effects: [{ art: "say", x: 9, y: p < 1 ? 1 - hop : 1 }],
     };
   },
   done: (t) => {
@@ -190,32 +214,36 @@ const MOODS: Record<MascotState, (t: number) => Partial<Pose>> = {
       };
     });
     return {
-      y: -5 * up,
+      y: -4 * up,
       squat: p < 0.1 || p > 0.7 ? 1 : 0,
       legs: up > 0.1 ? "dangle" : "stand",
-      left: claw(1, beat ? -9 : -4, true),
-      right: claw(1, beat ? -4 : -9, true),
+      prop: "partyHat",
+      left: claw(1, beat ? -7 : -3, true),
+      right: claw(1, beat ? -3 : -7, true),
       eyes: "happy",
       mouth: "grin",
       effects,
     };
   },
-  // Tipped over, legs going.
-  error: (t) => ({
-    flipped: true,
-    legs: "dangle",
-    step: every(t, 0.14),
-    x: Math.sin(t * 5) * 0.8,
-    eyes: "dizzy",
-    mouth: "wobble",
-    left: claw(0, -2 + breath(t, 0.5)),
-    right: claw(0, -1 - breath(t, 0.5)),
-    // Seeing stars.
-    effects: [0, 1, 2].map((i) => {
-      const a = t * 2.6 + (i * Math.PI * 2) / 3;
-      return { art: Math.sin(a) > 0 ? ("star" as const) : ("twinkle" as const), x: 12 + 8 * Math.cos(a), y: 5 + 2 * Math.sin(a) };
-    }),
-  }),
+  // Bumped its head: sits down, sways, eyes squeezed shut.
+  error: (t) => {
+    const sway = Math.sin(t * 2.4);
+    return {
+      x: sway * 0.8,
+      squat: 2 + 0.4 * sigh(t, 1.4),
+      legs: "tucked",
+      eyes: "dizzy",
+      mouth: "wobble",
+      prop: "plaster",
+      left: claw(1, 3 + 0.5 * sway),
+      right: claw(1, 3 - 0.5 * sway),
+      // Seeing stars.
+      effects: [0, 1, 2].map((i) => {
+        const a = t * 2.6 + (i * Math.PI * 2) / 3;
+        return { art: Math.sin(a) > 0 ? ("star" as const) : ("twinkle" as const), x: 12 + 8 * Math.cos(a), y: 6 + 2 * Math.sin(a) };
+      }),
+    };
+  },
   sleeping: (t) => (t < TUCKED_IN ? goingToBed(t) : napping(t - TUCKED_IN)),
 };
 
@@ -348,6 +376,8 @@ export function poseFor(s: Scene): Pose {
       eyes: blinking(t) ? "closed" : "open",
       left: claw(0, step % 4 < 2 ? -1 : 0),
       right: claw(0, step % 4 < 2 ? 0 : -1),
+      // Hums to itself on the way.
+      effects: t % 4 < 1.6 ? [{ art: every(t, 4) % 2 ? "noteTwo" : "note", x: (walk.facingLeft ? 19 : 4) + Math.sin(t * 5), y: 8 - 5 * (t % 4) }] : [],
     };
   }
 
@@ -359,13 +389,20 @@ export function poseFor(s: Scene): Pose {
   }
   if (state !== "idle") return pose;
   if (s.petted != null) {
-    const p = (s.petted % 1.6) / 1.6;
+    const sway = Math.sin(s.petted * 7);
+    const heart = (delay: number, x: number, art: Effect["art"]): Effect[] => {
+      const p = ((s.petted! + delay) % 1.8) / 1.8;
+      return p < 0.8 && s.petted! > delay * 0.5 ? [{ art, x: x + Math.sin(p * 8), y: 9 - 10 * p }] : [];
+    };
     return {
       ...pose,
+      x: sway * 0.6,
       eyes: "happy",
-      mouth: "grin",
-      squat: s.petted % 0.8 < 0.4 ? 1 : 0,
-      effects: p < 0.8 ? [{ art: "heart", x: 12 + Math.sin(p * 8), y: 9 - 9 * p }] : [],
+      mouth: "smile",
+      squat: 0.5 + 0.5 * sway,
+      left: claw(3, 1),
+      right: claw(3, 1),
+      effects: [...heart(0, 10, "heartBig"), ...heart(0.9, 3, "heart"), ...heart(1.3, 20, "heart")],
     };
   }
   if (s.act) return { ...pose, ...ACTS[s.act.name].pose(s.act.p) };
@@ -378,8 +415,8 @@ export class Smoother {
 
   ease(pose: Pose, t: number): Pose {
     const last = this.last;
-    // Falling, tipping over and long gaps should be sudden.
-    if (last && t - last.t < 0.25 && last.pose.flipped === pose.flipped && last.pose.legs !== "dangle") {
+    // Falling and long gaps should be sudden.
+    if (last && t - last.t < 0.25 && last.pose.legs !== "dangle") {
       const k = 1 - Math.exp(-22 * (t - last.t));
       const mix = (from: number, to: number) => (Math.abs(to - from) < 0.05 ? to : from + (to - from) * k);
       const arm = (from: Claw, to: Claw): Claw => ({ x: mix(from.x, to.x), y: mix(from.y, to.y), open: to.open });

@@ -202,11 +202,11 @@ scuttle/
 | State | Animation |
 |---|---|
 | Idle | breathes, blinks, watches the mouse; now and then waves, snips, dances, blows a bubble, stretches or dozes off |
-| Thinking | eyes up, claw to chin, dots |
-| Working | strolls along the taskbar with breaks, tapping its claws when it stops |
-| Waiting | hops and waves both claws under a "!" |
-| Done | jumps with pixel confetti |
-| Error | tipped on its back, legs kicking, seeing stars |
+| Thinking | claw to chin, a thought cloud that ends in a light bulb |
+| Working | strolls along the taskbar humming, and types on a tiny laptop when it stops |
+| Waiting | hops and waves both claws under a "!" speech bubble |
+| Done | jumps in a party hat with pixel confetti |
+| Error | bumped its head: sits swaying with a plaster on, eyes squeezed shut, seeing stars |
 | Sleeping | yawns, gets pillow, quilt and nightcap, then naps: the quilt rises with each breath, "z z z", a snore bubble, a foot poking out |
 
 Sprites start as code-generated pixel grids, so they're easy to tweak and the sources live in the repo.
