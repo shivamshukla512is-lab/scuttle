@@ -20,8 +20,8 @@ mod imp {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowExW, FindWindowW, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW,
-        SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
 
     fn rect(r: RECT) -> Rect {
@@ -72,6 +72,16 @@ mod imp {
             let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
             let ex = (ex | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
             SetWindowLongPtrW(h, GWL_EXSTYLE, ex);
+        }
+    }
+
+    /// Show or hide without taking the keyboard from whatever the user is typing in.
+    /// Tauri's own `show()` activates the window. Always use this for both: Tauri doesn't know
+    /// about windows shown this way, so its `hide()` would do nothing.
+    pub fn set_shown(window: &WebviewWindow, shown: bool) {
+        let Some(h) = hwnd(window) else { return };
+        unsafe {
+            let _ = ShowWindow(h, if shown { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
     }
 
@@ -133,6 +143,9 @@ mod imp {
         }
     }
     pub fn make_tool_window(_w: &WebviewWindow) {}
+    pub fn set_shown(window: &WebviewWindow, shown: bool) {
+        let _ = if shown { window.show() } else { window.hide() };
+    }
     pub fn set_bounds(window: &WebviewWindow, r: Rect) {
         let _ = window.set_size(PhysicalSize::new(r.w as u32, r.h as u32));
         let _ = window.set_position(PhysicalPosition::new(r.x, r.y));

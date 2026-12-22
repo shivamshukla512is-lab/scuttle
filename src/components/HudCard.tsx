@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useState } from "react";
-import { MASCOT_STATES, type LiveDto, type MascotState, type PendingApproval } from "../types";
+import { MASCOT_STATES, type Forecast, type LiveDto, type MascotState, type PendingApproval } from "../types";
 
 /** The card's first line, in plain words. */
 const HEADLINE: Record<MascotState, string> = {
@@ -42,6 +42,17 @@ function PixelBar({ pct, tone }: { pct: number; tone?: "warn" | "danger" }) {
   );
 }
 
+/** "On pace to hit your 5-hour limit around 3:40 PM.", or null when the limit lasts. */
+function forecastText(name: string, used: number | null | undefined, f: Forecast | null | undefined): string | null {
+  if (!f?.runsOutAt) return null;
+  if ((used ?? 0) >= 100) return `You've hit your ${name} limit.`;
+  return `On pace to hit your ${name} limit around ${fmtReset(f.runsOutAt)}.`;
+}
+
+/** Must match MAX_QUEUED and MAX_TASK_CHARS in live.rs. */
+const MAX_QUEUED = 5;
+const MAX_TASK_CHARS = 4000;
+
 const toneFor = (pct: number) => (pct >= 90 ? "danger" : pct >= 75 ? "warn" : undefined);
 
 /** Seconds until Scuttle hands a held permission request back to Claude Code. */
@@ -67,12 +78,17 @@ interface Props {
   onConnect: () => void;
   onDecide: (id: string, decision: "allow" | "deny" | "ask") => void;
   onDismissApproval: () => void;
+  /** What's typed in the next-task box. */
+  draft: string;
+  onDraft: (text: string) => void;
+  onQueue: () => void;
+  onUnqueue: (index: number, task: string) => void;
   onDebugState: (s: MascotState | null) => void;
   onDebugApproval: () => void;
 }
 
 export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
-  { state, live, overridden, approval, debug, growUp, style, onConnect, onDecide, onDismissApproval, onDebugState, onDebugApproval },
+  { state, live, overridden, approval, debug, growUp, style, onConnect, onDecide, onDismissApproval, draft, onDraft, onQueue, onUnqueue, onDebugState, onDebugApproval },
   ref,
 ) {
   const secondsLeft = useCountdown(approval?.approvalId ? approval.expiresMs : null);
@@ -84,6 +100,16 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
   const ctxPct = Math.min(100, s?.contextPct ?? (used != null && max ? (used / max) * 100 : 0));
   const u = live?.usage ?? null;
   const others = (live?.sessionCount ?? 0) - 1;
+
+  const forecasts = [
+    { text: forecastText("5-hour", u?.fiveHourUsed, live?.fiveHourForecast), warn: live?.fiveHourForecast?.warn },
+    { text: forecastText("weekly", u?.sevenDayUsed, live?.sevenDayForecast), warn: live?.sevenDayForecast?.warn },
+  ].filter((f) => f.text);
+
+  const queued = s?.queued ?? [];
+  const busy = s?.state === "thinking" || s?.state === "working" || s?.state === "waiting";
+  // Only offered while Claude is busy: a task can only be handed over when it finishes something.
+  const canQueue = !!live?.connected && !!s?.hooked && busy;
 
   const headline = HEADLINE[state] + (s?.project ? ` in ${s.project}` : "");
   const modelLine = s?.model ? `${s.model}${s.effort ? `, ${s.effort} effort` : ""}` : null;
@@ -152,6 +178,9 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
         </p>
       )}
 
+      {s && forecasts.map((f) => (
+        <p key={f.text} className={`forecast${f.warn ? " warn" : ""}`}>{f.text}</p>
+      ))}
       {u?.fiveHourResets && s && (
         <p className="quiet small">5-hour limit resets {fmtReset(u.fiveHourResets)}.</p>
       )}
@@ -202,6 +231,44 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
                 Hide
               </button>
             </div>
+          )}
+        </section>
+      )}
+
+      {s && (canQueue || queued.length > 0) && (
+        <section className="next" key={s.id /* a session switch must not redirect typing */}>
+          <p className="next-title">Up next{s.project ? ` in ${s.project}` : ""}</p>
+          {queued.length > 0 && (
+            <ol>
+              {queued.map((task, i) => (
+                <li key={`${i}:${task}`}>
+                  <span title={task}>{task}</span>
+                  <button className="link" aria-label={`Remove: ${task}`} onClick={() => onUnqueue(i, task)}>
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+          {!busy && <p className="quiet small">Claude is idle. This starts after its next reply.</p>}
+          {canQueue && queued.length < MAX_QUEUED && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onQueue();
+              }}
+            >
+              <input
+                value={draft}
+                maxLength={MAX_TASK_CHARS}
+                placeholder="What should Claude do after this?"
+                aria-label="Next task"
+                onChange={(e) => onDraft(e.target.value)}
+              />
+              <button className="btn" disabled={!draft.trim()}>
+                Add
+              </button>
+            </form>
           )}
         </section>
       )}

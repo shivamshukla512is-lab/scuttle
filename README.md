@@ -33,6 +33,8 @@ See [PLAN.md](PLAN.md) for the full design.
 - **Seven moods:** idle, thinking, working, waiting for you, done, error, asleep.
 - **HUD card:** model and effort, context bar, tokens written, and **usage left** (5-hour and weekly). Usage needs a Pro/Max plan and Claude Code running in a terminal. The desktop app doesn't share it yet.
 - **Allow / Deny from the card.** When Claude Code asks permission, the card pops up showing the exact command. Scuttle holds the request for 30 seconds. If you don't click, Claude Code asks you itself as usual. Nothing is ever auto-approved, and you can turn this off in the tray.
+- **Limit forecast.** The card says when you'll hit your 5-hour or weekly limit at your recent pace, and pops up once when that's close (45 minutes for the 5-hour limit, a day for the weekly one). It's an estimate, and needs the same terminal setup as usage.
+- **Up next.** While Claude is working, type its next task on the card. When Claude finishes, Scuttle hands it over, in the same session and with the same permissions. Line up to five, or remove them before they start.
 - **Connect to Claude Code** with one click. Scuttle adds its hooks to `~/.claude/settings.json` while it's running and removes them when it quits. It never touches your other settings, and keeps a backup (`settings.json.scuttle-backup`).
 - **Mascot packs:** import your own animated character from a `.zip` (GIF, WebP, PNG or sprite sheets). See [docs/MASCOT_PACKS.md](docs/MASCOT_PACKS.md).
 - **Tray menu:** Hide/Show, Reset position, Connected to Claude Code, Allow/Deny from Scuttle, Start with Windows, Auto-peek, Mascots, Debug buttons, Quit.
@@ -76,6 +78,8 @@ The first Rust build takes a few minutes. After that it's fast.
 - **Backend:** Rust (Tauri v2):
   - [`geometry.rs`](src-tauri/src/geometry.rs): perch, snap and card-layout math (unit tested)
   - [`platform.rs`](src-tauri/src/platform.rs): Win32 calls for the taskbar, monitors, DPI, tool-window style, topmost and fullscreen detection
+  - [`live.rs`](src-tauri/src/live.rs): local server for Claude Code's hooks, permission requests and the up-next list (unit tested)
+  - [`forecast.rs`](src-tauri/src/forecast.rs): limit forecast math (unit tested)
   - [`mascots.rs`](src-tauri/src/mascots.rs): mascot pack loading, fallbacks and safe `.zip` import (unit tested)
   - [`tray.rs`](src-tauri/src/tray.rs): system tray menu
 - **The crab** is generated from code in [`crabSprite.ts`](src/mascot/crabSprite.ts). Every pose is a small pixel grid, so it's easy to tweak.

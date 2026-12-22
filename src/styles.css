@@ -297,6 +297,61 @@ body,
   white-space: nowrap;
   user-select: text;
 }
+.forecast { margin: 10px 0 0; }
+.forecast.warn { color: var(--amber); font-weight: 600; }
+.forecast + .quiet.small { margin-top: 2px; }
+
+/* Tasks lined up for when Claude finishes. */
+.next {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--edge);
+}
+.next-title {
+  margin: 0 0 6px;
+  color: var(--muted);
+}
+.next ol {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.next li {
+  display: flex;
+  gap: 12px;
+}
+.next li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.next .quiet { margin: 0 0 8px; }
+.next form {
+  display: flex;
+  gap: 8px;
+}
+.next input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  font: inherit;
+  color: var(--text);
+  background: #1c1b1a;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.next input::placeholder { color: var(--muted); }
+.next input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.btn:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
 .actions {
   display: flex;
   align-items: center;

@@ -1,6 +1,7 @@
 mod claude;
 mod config;
 mod connect;
+mod forecast;
 mod geometry;
 mod live;
 mod platform;
@@ -231,6 +232,21 @@ fn decide_approval(app: AppHandle, id: String, decision: String) -> bool {
     live::decide(app.state::<live::Live>().inner(), &id, d)
 }
 
+/// The card's "up next" box: line up a task for when this session finishes.
+#[tauri::command]
+fn queue_task(app: AppHandle, session: String, task: String) -> bool {
+    let ok = live::queue_task(app.state::<live::Live>().inner(), &session, &task);
+    live::emit(&app);
+    ok
+}
+
+#[tauri::command]
+fn unqueue_task(app: AppHandle, session: String, index: usize, task: String) -> bool {
+    let ok = live::unqueue_task(app.state::<live::Live>().inner(), &session, index, &task);
+    live::emit(&app);
+    ok
+}
+
 #[tauri::command]
 fn connect_claude(app: AppHandle) -> Result<connect::Report, String> {
     set_claude_connected(&app, true)
@@ -294,10 +310,10 @@ pub fn emit_settings(app: &AppHandle) {
 pub fn set_visible(app: &AppHandle, visible: bool) {
     let window = main_window(app);
     if visible {
-        let _ = window.show();
+        platform::set_shown(&window, true);
         platform::reassert_topmost(&window);
     } else {
-        let _ = window.hide();
+        platform::set_shown(&window, false);
     }
 }
 
@@ -351,11 +367,11 @@ fn watchdog(app: AppHandle) {
         }
         match visibility {
             Some((true, true)) => {
-                let _ = window.hide();
+                platform::set_shown(&window, false);
             }
             Some((false, changed)) => {
                 if changed {
-                    let _ = window.show();
+                    platform::set_shown(&window, true);
                 }
                 platform::reassert_topmost(&window);
             }
@@ -476,7 +492,7 @@ pub fn run() {
             live::start_poller(app.handle().clone());
 
             tray::build(app.handle())?;
-            let _ = window.show();
+            platform::set_shown(&window, true);
             platform::reassert_topmost(&window);
 
             let handle = app.handle().clone();
@@ -498,6 +514,8 @@ pub fn run() {
             connect_claude,
             disconnect_claude,
             decide_approval,
+            queue_task,
+            unqueue_task,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Scuttle")
