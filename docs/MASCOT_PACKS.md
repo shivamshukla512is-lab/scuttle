@@ -1,6 +1,6 @@
 # Mascot packs
 
-Swap Scuttle's crab for any animated character you like: a walking dog, a robot, your own pixel art. No coding or recompiling needed.
+You can swap the crab for any animated character you like, such as a walking dog, a robot or your own pixel art. You don't need to write or build any code.
 
 ## Install a pack
 
@@ -55,7 +55,7 @@ A pack is a folder (or a `.zip` of one) with an image per state:
 
 A full working example lives in [`examples/pixel-crab-pack`](../examples/pixel-crab-pack): sprite sheets plus a `mascot.json`.
 
-## Rules the importer enforces
+## What the importer allows
 
 - Only image files (`gif`, `webp`, `png`, `jpg`), `mascot.json`, and `.txt`/`.md` notes are extracted. Everything else is ignored.
 - Files must sit at the top of the pack (one wrapping folder is fine). Sub-folders like `__MACOSX` are skipped.
