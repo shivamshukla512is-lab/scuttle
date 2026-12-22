@@ -310,10 +310,10 @@ pub fn emit_settings(app: &AppHandle) {
 pub fn set_visible(app: &AppHandle, visible: bool) {
     let window = main_window(app);
     if visible {
-        let _ = window.show();
+        platform::set_shown(&window, true);
         platform::reassert_topmost(&window);
     } else {
-        let _ = window.hide();
+        platform::set_shown(&window, false);
     }
 }
 
@@ -367,11 +367,11 @@ fn watchdog(app: AppHandle) {
         }
         match visibility {
             Some((true, true)) => {
-                let _ = window.hide();
+                platform::set_shown(&window, false);
             }
             Some((false, changed)) => {
                 if changed {
-                    let _ = window.show();
+                    platform::set_shown(&window, true);
                 }
                 platform::reassert_topmost(&window);
             }
@@ -492,7 +492,7 @@ pub fn run() {
             live::start_poller(app.handle().clone());
 
             tray::build(app.handle())?;
-            let _ = window.show();
+            platform::set_shown(&window, true);
             platform::reassert_topmost(&window);
 
             let handle = app.handle().clone();
