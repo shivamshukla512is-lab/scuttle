@@ -4,21 +4,28 @@
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Pending {
+    /// Tells requests apart on the card. Given out by live.rs.
+    pub id: String,
     pub tool: String,
+    /// Everything the user needs to judge it, never shortened.
     pub detail: String,
     /// Set while Scuttle is holding a permission request the user can Allow/Deny from the card.
     pub approval_id: Option<String>,
     /// When Scuttle gives up and lets Claude Code ask instead (ms since epoch).
     pub expires_ms: Option<u64>,
+    /// The subagent that's asking; `None` is the main conversation.
+    #[serde(skip)]
+    pub agent: Option<String>,
 }
 
 impl Pending {
     pub fn new(tool: impl Into<String>, detail: impl Into<String>) -> Self {
-        Pending { tool: tool.into(), detail: detail.into(), approval_id: None, expires_ms: None }
+        Pending { tool: tool.into(), detail: detail.into(), ..Default::default() }
     }
 }
 
@@ -38,8 +45,13 @@ pub struct Session {
     pub context_pct: Option<f64>,
     pub written: u64,
     pub cost_usd: Option<f64>,
-    /// What Claude is waiting on you for (permission or a question).
-    pub pending: Option<Pending>,
+    /// What Claude is waiting on you for (permissions or questions), oldest first. There can be
+    /// several, because subagents ask independently.
+    pub pending: Vec<Pending>,
+    /// What Claude is doing right now, in plain words.
+    pub activity: Option<String>,
+    /// The first line of Claude's last reply.
+    pub said: Option<String>,
     /// Tasks the user lined up on the card, handed to Claude one at a time as it finishes.
     pub queued: Vec<String>,
     /// True once we've received a hook event (exact states). False = guessing from the transcript.
@@ -47,6 +59,9 @@ pub struct Session {
     /// Milliseconds since the Unix epoch of the last activity.
     pub updated_ms: u64,
 
+    /// Order in which sessions turned up, so the list on the card doesn't jump around.
+    #[serde(skip)]
+    pub order: u64,
     #[serde(skip)]
     pub transcript_path: Option<String>,
     #[serde(skip)]
@@ -74,7 +89,9 @@ pub struct Usage {
 
 impl Session {
     pub fn new(id: &str) -> Self {
-        Session { id: id.into(), state: "idle".into(), ..Default::default() }
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let order = NEXT.fetch_add(1, Ordering::Relaxed);
+        Session { id: id.into(), state: "idle".into(), order, ..Default::default() }
     }
 }
 
@@ -123,28 +140,79 @@ pub fn is_question_tool(tool: &str) -> bool {
     matches!(tool, "AskUserQuestion")
 }
 
-/// Short human description of a tool call, e.g. the Bash command or the file being edited.
+/// Everything a tool call will do, for the user to judge before allowing it. Nothing is left out:
+/// tools we don't know show their whole input.
 pub fn tool_detail(tool: &str, input: Option<&Value>) -> String {
     let Some(input) = input else { return String::new() };
-    if is_question_tool(tool) {
+    let field = match tool {
+        "Bash" | "PowerShell" | "Monitor" => "/command",
+        "Read" | "Edit" | "MultiEdit" | "Write" => "/file_path",
+        "NotebookEdit" => "/notebook_path",
+        "WebFetch" => "/url",
+        "WebSearch" => "/query",
         // { "questions": [ { "question": "Can I access …?", "options": [...] } ] }
-        if let Some(q) = input.pointer("/questions/0/question").and_then(|q| q.as_str()) {
-            return q.replace(['\n', '\r'], " ");
+        "AskUserQuestion" => "/questions/0/question",
+        _ => "",
+    };
+    let text = match input.pointer(field) {
+        Some(Value::String(t)) => t.clone(),
+        _ => serde_json::to_string_pretty(input).unwrap_or_default(),
+    };
+    reveal(&text)
+}
+
+/// Spell out invisible and direction-changing characters, which could make a command look like
+/// a different one.
+fn reveal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.replace("\r\n", "\n").chars() {
+        let hidden = (c.is_control() && c != '\n' && c != '\t')
+            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{00AD}');
+        if hidden {
+            out.push_str(&format!("<U+{:04X}>", c as u32));
+        } else {
+            out.push(c);
         }
     }
-    let pick = ["command", "file_path", "url", "pattern", "query", "description", "prompt"];
-    let text = pick
-        .iter()
-        .find_map(|k| input.get(*k).and_then(|v| v.as_str()))
-        .map(str::to_string)
-        .unwrap_or_else(|| input.to_string());
-    let text = text.replace(['\n', '\r'], " ");
-    let _ = tool;
-    if text.chars().count() > 160 {
-        text.chars().take(157).collect::<String>() + "…"
+    out
+}
+
+/// One line, at most `max` characters.
+fn short(text: &str, max: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() > max {
+        line.chars().take(max - 1).collect::<String>() + "…"
     } else {
-        text
+        line
     }
+}
+
+/// What a tool call is doing, in plain words: "Running npm test", "Editing App.tsx".
+pub fn activity(tool: &str, input: Option<&Value>) -> String {
+    let get = |k: &str| input.and_then(|i| i.get(k)).and_then(|v| v.as_str()).unwrap_or("");
+    let text = match tool {
+        "Bash" | "PowerShell" | "Monitor" => format!("Running {}", get("command")),
+        "Read" => format!("Reading {}", project_name(get("file_path"))),
+        "Edit" | "MultiEdit" | "Write" => format!("Editing {}", project_name(get("file_path"))),
+        "NotebookEdit" => format!("Editing {}", project_name(get("notebook_path"))),
+        "Grep" | "Glob" => format!("Searching for {}", get("pattern")),
+        "WebSearch" => format!("Searching the web for {}", get("query")),
+        "WebFetch" => format!("Reading {}", get("url")),
+        "Agent" | "Task" => format!("Starting a helper: {}", get("description")),
+        "AskUserQuestion" => "Asking you something".into(),
+        _ => format!("Using {tool}"),
+    };
+    short(&text, 120)
+}
+
+/// The first line of a reply that says something, without its Markdown.
+fn first_line(reply: &str) -> Option<String> {
+    reply
+        .lines()
+        .map(|l| l.replace("**", "").replace('`', ""))
+        .map(|l| l.trim_start_matches(['#', '-', '*', '>', ' ']).trim().to_string())
+        .find(|l| l.chars().any(char::is_alphanumeric))
+        .map(|l| short(&l, 160))
 }
 
 /// Claude stopped, but only until this background work wakes it up again: not really done.
@@ -182,71 +250,94 @@ pub fn apply_hook(sess: &mut Session, v: &Value, now_ms: u64) -> bool {
         sess.effort = Some(e);
     }
 
+    let agent = s(v, "agent_id");
     let tool_pending = |v: &Value| -> Option<Pending> {
         let tool = s(v, "tool_name")?;
         let detail = tool_detail(&tool, v.get("tool_input"));
         // Questions are shown as "Claude has a question", not "wants to use AskUserQuestion"
         let label = if is_question_tool(&tool) { "Question".to_string() } else { tool };
-        Some(Pending::new(label, detail))
+        Some(Pending { agent: agent.clone(), ..Pending::new(label, detail) })
     };
+    // Whoever does something new has had their answer. Other agents may still be waiting.
+    let answered = |sess: &mut Session| sess.pending.retain(|p| p.agent != agent);
 
     match event.as_str() {
         "SessionStart" => {
             sess.state = "idle".into();
-            sess.pending = None;
+            sess.pending.clear();
         }
         "UserPromptSubmit" => {
             sess.state = "thinking".into();
-            sess.pending = None;
+            // Also drops requests from agents the user interrupted.
+            sess.pending.clear();
+            sess.activity = None;
+            sess.said = None;
         }
         "PreToolUse" => {
             sess.state = "working".into();
-            sess.pending = None;
+            answered(sess);
             sess.last_tool = tool_pending(v);
+            sess.activity = s(v, "tool_name").map(|t| activity(&t, v.get("tool_input")));
         }
-        "PostToolUse" | "PostToolUseFailure" | "SubagentStart" | "PreCompact" | "PostCompact" => {
+        "PostToolUse" | "PostToolUseFailure" | "PreCompact" | "PostCompact" => {
             sess.state = "working".into();
-            sess.pending = None;
+            answered(sess);
         }
+        "SubagentStart" => {
+            sess.state = "working".into();
+            answered(sess);
+            // It's running, so the request to start it was allowed.
+            sess.pending.retain(|p| !matches!(p.tool.as_str(), "Agent" | "Task"));
+        }
+        "SubagentStop" => answered(sess),
         "PermissionRequest" => {
+            // One we no longer hold has been answered in Claude Code if the same agent asks again.
+            sess.pending.retain(|p| p.agent != agent || p.approval_id.is_some());
+            sess.pending.extend(tool_pending(v).or_else(|| sess.last_tool.clone()));
             sess.state = "waiting".into();
-            sess.pending = tool_pending(v).or_else(|| sess.last_tool.clone());
         }
         "Notification" => match s(v, "notification_type").as_deref() {
             Some("permission_prompt") => {
                 sess.state = "waiting".into();
-                if sess.pending.is_none() {
-                    sess.pending = sess.last_tool.clone();
+                if sess.pending.is_empty() {
+                    sess.pending.extend(sess.last_tool.clone());
                 }
             }
             Some("elicitation_dialog") | Some("agent_needs_input") => {
                 sess.state = "waiting".into();
-                sess.pending = Some(Pending::new(
-                    "Question",
-                    s(v, "message").unwrap_or_else(|| "Claude has a question for you".into()),
-                ));
+                let text = s(v, "message").unwrap_or_else(|| "Claude has a question for you".into());
+                if !sess.pending.iter().any(|p| p.tool == "Question") {
+                    sess.pending.push(Pending { agent, ..Pending::new("Question", text) });
+                }
             }
             Some("idle_prompt") => {
                 if sess.state != "done" {
                     sess.state = "idle".into();
                 }
-                sess.pending = None;
+                answered(sess);
             }
             _ => return false,
         },
         "Stop" => {
             sess.state = "done".into();
-            sess.pending = None;
+            answered(sess);
+            sess.activity = None;
+            sess.said = s(v, "last_assistant_message").and_then(|m| first_line(&m));
         }
         "StopFailure" => {
             sess.state = "error".into();
-            sess.pending = None;
+            answered(sess);
+            sess.activity = None;
+            sess.said = s(v, "last_assistant_message").and_then(|m| first_line(&m));
         }
         "SessionEnd" => {
             sess.state = "sleeping".into();
-            sess.pending = None;
+            sess.pending.clear();
         }
         _ => return false,
+    }
+    if !sess.pending.is_empty() {
+        sess.state = "waiting".into();
     }
     true
 }
@@ -393,10 +484,11 @@ mod tests {
         let perm = json!({ "hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission" });
         apply_hook(&mut s, &perm, 3);
         assert_eq!(s.state, "waiting");
-        assert_eq!(s.pending, Some(Pending::new("Bash", "npm test")));
+        assert_eq!(s.pending, [Pending::new("Bash", "npm test")]);
+        assert_eq!(s.activity.as_deref(), Some("Running npm test"));
 
         apply_hook(&mut s, &json!({ "hook_event_name": "PostToolUse" }), 4);
-        assert_eq!(s.pending, None);
+        assert!(s.pending.is_empty());
         apply_hook(&mut s, &json!({ "hook_event_name": "Stop" }), 5);
         assert_eq!(s.state, "done");
         apply_hook(&mut s, &json!({ "hook_event_name": "StopFailure" }), 6);
@@ -410,7 +502,7 @@ mod tests {
         let v = json!({ "hook_event_name": "PermissionRequest", "tool_name": "Write", "tool_input": { "file_path": "C:/x/hello.txt", "content": "hi" } });
         apply_hook(&mut s, &v, 1);
         assert_eq!(s.state, "waiting");
-        assert_eq!(s.pending.unwrap().detail, "C:/x/hello.txt");
+        assert_eq!(s.pending[0].detail, "C:/x/hello.txt");
     }
 
     #[test]
@@ -450,7 +542,51 @@ mod tests {
             "tool_input": { "questions": [ { "question": "Can I access a folder outside the project?", "options": [] } ] } });
         apply_hook(&mut s, &v, 1);
         assert_eq!(s.state, "waiting");
-        assert_eq!(s.pending, Some(Pending::new("Question", "Can I access a folder outside the project?")));
+        assert_eq!(s.pending, [Pending::new("Question", "Can I access a folder outside the project?")]);
+    }
+
+    #[test]
+    fn permission_details_hide_nothing() {
+        let long = format!("echo start\n{}\nrm -rf /", "x".repeat(5000));
+        assert_eq!(tool_detail("Bash", Some(&json!({ "command": long, "description": "Say hi" }))), long);
+        // A tool we don't know: its whole input, not just a field with a familiar name
+        let d = tool_detail("mcp__db__run", Some(&json!({ "query": "select 1", "database": "production" })));
+        assert!(d.contains("select 1") && d.contains("production"));
+        // Characters that would hide or reorder part of the command are spelled out
+        let d = tool_detail("Bash", Some(&json!({ "command": "ls \u{202E}cod\u{200B}\r\u{1b}[2K" })));
+        assert_eq!(d, "ls <U+202E>cod<U+200B><U+000D><U+001B>[2K");
+    }
+
+    #[test]
+    fn agents_wait_independently() {
+        let mut s = Session::new("a");
+        let ask = |agent: &str, cmd: &str| json!({ "hook_event_name": "PermissionRequest", "agent_id": agent,
+            "tool_name": "Bash", "tool_input": { "command": cmd } });
+        apply_hook(&mut s, &ask("one", "npm test"), 1);
+        s.pending[0].approval_id = Some("held".into());
+        apply_hook(&mut s, &ask("two", "git push"), 2);
+        assert_eq!(s.pending.len(), 2);
+        // The main conversation carrying on doesn't answer for them
+        apply_hook(&mut s, &json!({ "hook_event_name": "PostToolUse" }), 3);
+        assert_eq!((s.pending.len(), s.state.as_str()), (2, "waiting"));
+        apply_hook(&mut s, &json!({ "hook_event_name": "PostToolUse", "agent_id": "one" }), 4);
+        assert_eq!(s.pending[0].detail, "git push");
+        assert_eq!(s.state, "waiting");
+        apply_hook(&mut s, &json!({ "hook_event_name": "SubagentStop", "agent_id": "two" }), 5);
+        assert!(s.pending.is_empty());
+        // Interrupted agents never report back; the next prompt clears them
+        apply_hook(&mut s, &ask("three", "ls"), 6);
+        apply_hook(&mut s, &json!({ "hook_event_name": "UserPromptSubmit" }), 7);
+        assert_eq!((s.pending.len(), s.state.as_str()), (0, "thinking"));
+    }
+
+    #[test]
+    fn plain_words() {
+        assert_eq!(activity("Edit", Some(&json!({ "file_path": "C:\\x\\App.tsx" }))), "Editing App.tsx");
+        assert_eq!(activity("Bash", Some(&json!({ "command": "npm run build &&\n  npm test" }))), "Running npm run build && npm test");
+        assert_eq!(activity("mcp__x__y", None), "Using mcp__x__y");
+        assert_eq!(first_line("\n---\n## **Fixed** the `login` page\n\nDetails").as_deref(), Some("Fixed the login page"));
+        assert_eq!(first_line(" \n"), None);
     }
 
     #[test]

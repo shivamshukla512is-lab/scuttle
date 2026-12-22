@@ -27,6 +27,8 @@ pub const APPROVAL_HOLD: Duration = Duration::from_secs(30);
 /// Limits on the "up next" list. Claude Code stops accepting hand-overs after 8 in a row.
 const MAX_QUEUED: usize = 5;
 const MAX_TASK_CHARS: usize = 4000;
+/// Longer requests are left to Claude Code: nobody can judge that much on a small card.
+const MAX_DETAIL_CHARS: usize = 20_000;
 /// A lined-up task keeps an otherwise forgotten session around for this long.
 const FORGET_QUEUED_MS: u64 = 24 * 60 * 60 * 1000;
 /// How often the forecast is refreshed on the card while nothing else changes.
@@ -143,8 +145,10 @@ pub struct LiveDto {
     pub server_ok: bool,
     pub server_error: Option<String>,
     pub claude_found: bool,
+    /// The one the crab acts out.
     pub session: Option<Session>,
-    pub session_count: usize,
+    /// All of them, in the order they turned up.
+    pub sessions: Vec<Session>,
     pub usage: Option<Usage>,
     pub five_hour_forecast: Option<Forecast>,
     pub seven_day_forecast: Option<Forecast>,
@@ -200,6 +204,8 @@ impl Live {
     pub fn dto(&self) -> LiveDto {
         let inner = self.inner.lock().unwrap();
         let now_s = (now_ms() / 1000) as i64;
+        let mut sessions: Vec<Session> = inner.sessions.values().cloned().collect();
+        sessions.sort_by_key(|s| s.order);
         LiveDto {
             five_hour_forecast: inner.five_hour.forecast(&FIVE_HOUR, now_s),
             seven_day_forecast: inner.seven_day.forecast(&SEVEN_DAY, now_s),
@@ -208,7 +214,7 @@ impl Live {
             server_error: inner.server_error.clone(),
             claude_found: self.claude_dir.join("projects").exists(),
             session: pick(&inner).cloned(),
-            session_count: inner.sessions.len(),
+            sessions,
             usage: inner.usage.clone(),
             statusline_seen: inner.statusline_seen,
         }
@@ -268,12 +274,6 @@ fn handle<C: Ctx>(ctx: &C, path: &str, body: &str) -> String {
     let mut next_task = None;
     match path {
         "/scuttle/hook" => {
-            // Any newer event from this session means an earlier held request is stale
-            // (e.g. it was answered in Claude Code). Dropping the sender releases it.
-            // Notifications and further permission requests don't mean the first one was answered.
-            if event != "Notification" && event != "PermissionRequest" {
-                inner.approvals.retain(|_, (sid, _)| sid != &id);
-            }
             let sess = inner.sessions.entry(id.clone()).or_insert_with(|| Session::new(&id));
             claude::apply_hook(sess, &v, now);
             if event == "Stop" && !sess.queued.is_empty() && !claude::waiting_on_agents(&v) {
@@ -285,6 +285,10 @@ fn handle<C: Ctx>(ctx: &C, path: &str, body: &str) -> String {
                 // Session ended: forget it shortly (keep it one cycle so the crab can doze off).
                 sess.updated_ms = now.saturating_sub(FORGET_MS - 5000);
             }
+            // Release held requests that this event shows were answered in Claude Code.
+            // Dropping the sender does it.
+            let open: Vec<String> = sess.pending.iter().filter_map(|p| p.approval_id.clone()).collect();
+            inner.approvals.retain(|aid, (sid, _)| sid != &id || open.contains(aid));
         }
         "/scuttle/statusline" => {
             inner.statusline_seen = true;
@@ -310,6 +314,16 @@ fn handle<C: Ctx>(ctx: &C, path: &str, body: &str) -> String {
         _ => return "{}".into(),
     }
 
+    // Give new requests an id of their own.
+    let mut next_id = inner.next_id;
+    if let Some(s) = inner.sessions.get_mut(&id) {
+        for p in s.pending.iter_mut().filter(|p| p.id.is_empty()) {
+            next_id += 1;
+            p.id = format!("{now}-{next_id}");
+        }
+    }
+    inner.next_id = next_id;
+
     // Hold permission requests so the user can answer from the card.
     // Never for questions: those need a real answer, which only Claude Code can collect.
     let is_question = v
@@ -319,10 +333,10 @@ fn handle<C: Ctx>(ctx: &C, path: &str, body: &str) -> String {
         .unwrap_or(false);
     let mut wait = None;
     if event == "PermissionRequest" && approvals_on && !is_question {
-        inner.next_id += 1;
-        let approval_id = format!("{}-{}", now, inner.next_id);
         let (tx, rx) = channel();
-        if let Some(p) = inner.sessions.get_mut(&id).and_then(|s| s.pending.as_mut()) {
+        let newest = inner.sessions.get_mut(&id).and_then(|s| s.pending.last_mut());
+        if let Some(p) = newest.filter(|p| p.detail.chars().count() <= MAX_DETAIL_CHARS) {
+            let approval_id = p.id.clone();
             p.approval_id = Some(approval_id.clone());
             p.expires_ms = Some(now + ctx.hold().as_millis() as u64);
             inner.approvals.insert(approval_id.clone(), (id.clone(), tx));
@@ -346,22 +360,15 @@ fn handle<C: Ctx>(ctx: &C, path: &str, body: &str) -> String {
         let mut inner = live.inner.lock().unwrap();
         inner.approvals.remove(&approval_id);
         if let Some(s) = inner.sessions.get_mut(&id) {
-            if s.pending.as_ref().and_then(|p| p.approval_id.as_deref()) == Some(approval_id.as_str()) {
-                match decision {
-                    Decision::Allow => {
-                        s.pending = None;
-                        s.state = "working".into();
-                    }
-                    Decision::Deny => {
-                        s.pending = None;
-                        s.state = "thinking".into();
-                    }
+            if let Some(i) = s.pending.iter().position(|p| p.approval_id.as_ref() == Some(&approval_id)) {
+                if decision == Decision::Ask {
                     // Claude Code is now asking in its own window; keep showing what it's about.
-                    Decision::Ask => {
-                        if let Some(p) = s.pending.as_mut() {
-                            p.approval_id = None;
-                            p.expires_ms = None;
-                        }
+                    s.pending[i].approval_id = None;
+                    s.pending[i].expires_ms = None;
+                } else {
+                    s.pending.remove(i);
+                    if s.pending.is_empty() {
+                        s.state = if decision == Decision::Allow { "working" } else { "thinking" }.into();
                     }
                 }
             }
@@ -715,7 +722,7 @@ mod tests {
             let inner = ctx.live.inner.lock().unwrap();
             let s = &inner.sessions["s1"];
             assert_eq!(s.state, "waiting");
-            let p = s.pending.as_ref().unwrap();
+            let p = s.pending.first().unwrap();
             assert_eq!((p.tool.as_str(), p.detail.as_str()), ("Bash", "echo hello from scuttle"));
             assert_eq!(p.approval_id.as_deref(), Some(id.as_str()));
             assert!(p.expires_ms.is_some());
@@ -723,9 +730,47 @@ mod tests {
         assert!(decide(&ctx.live, &id, Decision::Allow));
         assert_eq!(h.join().unwrap(), decision_json(Decision::Allow));
         assert_eq!(state(&ctx), "working");
-        assert!(ctx.live.inner.lock().unwrap().sessions["s1"].pending.is_none());
+        assert!(ctx.live.inner.lock().unwrap().sessions["s1"].pending.is_empty());
         // Clicking again does nothing (already answered)
         assert!(!decide(&ctx.live, &id, Decision::Deny));
+    }
+
+    #[test]
+    fn e2e_two_requests_are_answered_separately() {
+        let (ctx, port) = start();
+        let ask = move |agent: &str, cmd: &str| {
+            let mut v = perm(cmd);
+            v["agent_id"] = agent.into();
+            std::thread::spawn(move || hook(port, v))
+        };
+        let one = ask("a1", "npm test");
+        held_id(&ctx);
+        let two = ask("a2", "rm -rf build");
+        let t = Instant::now();
+        while ctx.live.inner.lock().unwrap().approvals.len() < 2 {
+            assert!(t.elapsed() < Duration::from_millis(300), "the second replaced the first");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let id_of = |cmd: &str| {
+            let inner = ctx.live.inner.lock().unwrap();
+            let p = inner.sessions["s1"].pending.iter().find(|p| p.detail == cmd).unwrap();
+            p.approval_id.clone().unwrap()
+        };
+        assert!(decide(&ctx.live, &id_of("rm -rf build"), Decision::Deny));
+        assert_eq!(two.join().unwrap(), decision_json(Decision::Deny));
+        assert_eq!(state(&ctx), "waiting", "one still to answer");
+        assert!(decide(&ctx.live, &id_of("npm test"), Decision::Allow));
+        assert_eq!(one.join().unwrap(), decision_json(Decision::Allow));
+        assert_eq!(state(&ctx), "working");
+    }
+
+    #[test]
+    fn e2e_huge_requests_are_left_to_claude_code() {
+        let (ctx, port) = start();
+        let t = Instant::now();
+        assert_eq!(hook(port, perm(&"x".repeat(MAX_DETAIL_CHARS + 1))), "{}");
+        assert!(t.elapsed() < Duration::from_millis(200));
+        assert_eq!(state(&ctx), "waiting");
     }
 
     #[test]
@@ -744,7 +789,7 @@ mod tests {
         assert_eq!(hook(port, perm("npm test")), "{}");
         assert!(t.elapsed() >= Duration::from_millis(350), "held for the hold time");
         let inner = ctx.live.inner.lock().unwrap();
-        let p = inner.sessions["s1"].pending.as_ref().unwrap();
+        let p = inner.sessions["s1"].pending.first().unwrap();
         // Still shows what Claude is asking about, but without buttons
         assert_eq!(p.detail, "npm test");
         assert!(p.approval_id.is_none());
@@ -782,7 +827,7 @@ mod tests {
         assert_eq!(hook(port, q), "{}", "no decision: Claude Code asks the question itself");
         assert!(t.elapsed() < Duration::from_millis(200));
         let inner = ctx.live.inner.lock().unwrap();
-        let p = inner.sessions["s1"].pending.as_ref().unwrap();
+        let p = inner.sessions["s1"].pending.first().unwrap();
         assert_eq!((p.tool.as_str(), p.detail.as_str()), ("Question", "Can I access Downloads?"));
         assert!(p.approval_id.is_none(), "no Allow/Deny buttons");
     }
