@@ -114,16 +114,18 @@ export default function App() {
 
   // ── Tell Rust what the mascot is doing (walk along the taskbar / stay visible over fullscreen) ──
   const lastState = useRef(state);
+  const wokeAt = useRef(-Infinity);
   useEffect(() => {
     if (!IN_TAURI) return;
-    const wasAsleep = lastState.current === "sleeping";
+    if (lastState.current === "sleeping" && state !== "sleeping") wokeAt.current = performance.now();
     lastState.current = state;
     const walking = state === "thinking" || state === "working";
     const alert = state === "waiting" || state === "error";
-    invoke("set_activity", { walking: walking && !wasAsleep, alert });
-    if (!walking || !wasAsleep) return;
     // Time to throw the covers off before setting out.
-    const t = window.setTimeout(() => invoke("set_activity", { walking, alert }), WAKING * 1000);
+    const wait = wokeAt.current + WAKING * 1000 - performance.now();
+    invoke("set_activity", { walking: walking && wait <= 0, alert });
+    if (!walking || wait <= 0) return;
+    const t = window.setTimeout(() => invoke("set_activity", { walking, alert }), wait);
     return () => window.clearTimeout(t);
   }, [state]);
 
