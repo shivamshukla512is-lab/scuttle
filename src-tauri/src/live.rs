@@ -3,6 +3,7 @@
 
 use crate::claude::{self, Session, Usage};
 use crate::connect;
+use crate::forecast::{Forecast, History, FIVE_HOUR, SEVEN_DAY};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -23,6 +24,14 @@ const ACTIVE_MS: u64 = 4000;
 /// How long Scuttle holds a permission request for you before letting Claude Code ask instead.
 pub const APPROVAL_HOLD: Duration = Duration::from_secs(30);
 
+/// Limits on the "up next" list. Claude Code stops accepting hand-overs after 8 in a row.
+const MAX_QUEUED: usize = 5;
+const MAX_TASK_CHARS: usize = 4000;
+/// A lined-up task keeps an otherwise forgotten session around for this long.
+const FORGET_QUEUED_MS: u64 = 24 * 60 * 60 * 1000;
+/// How often the forecast is refreshed on the card while nothing else changes.
+const FORECAST_EVERY_MS: u64 = 30_000;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Decision {
     Allow,
@@ -40,6 +49,15 @@ pub fn decision_json(d: Decision) -> String {
     }
 }
 
+/// The reply to a Stop hook that gives Claude its next task instead of letting it stop.
+pub fn next_task_json(task: &str) -> String {
+    serde_json::json!({
+        "decision": "block",
+        "reason": format!("The user lined up this next task in Scuttle while you were working. Start on it now:\n\n{task}"),
+    })
+    .to_string()
+}
+
 #[derive(Default)]
 pub struct LiveInner {
     pub sessions: HashMap<String, Session>,
@@ -53,6 +71,9 @@ pub struct LiveInner {
     pub statusline_seen: bool,
     /// Context window size per model, as last reported by Claude Code.
     pub known_max: HashMap<String, u64>,
+    five_hour: History,
+    seven_day: History,
+    forecast_pushed_ms: u64,
     next_id: u64,
 }
 
@@ -63,6 +84,8 @@ struct Cache {
     usage: Option<Usage>,
     statusline_seen: bool,
     known_max: HashMap<String, u64>,
+    five_hour: History,
+    seven_day: History,
 }
 
 pub struct Live {
@@ -83,6 +106,8 @@ impl Live {
             inner.usage = c.usage;
             inner.statusline_seen = c.statusline_seen;
             inner.known_max = c.known_max;
+            inner.five_hour = c.five_hour;
+            inner.seven_day = c.seven_day;
         }
         Live { inner: Mutex::new(inner), claude_dir, cache_path }
     }
@@ -93,6 +118,8 @@ impl Live {
             usage: inner.usage.clone(),
             statusline_seen: inner.statusline_seen,
             known_max: inner.known_max.clone(),
+            five_hour: inner.five_hour.clone(),
+            seven_day: inner.seven_day.clone(),
         };
         if let Ok(text) = serde_json::to_string_pretty(&c) {
             let _ = std::fs::write(path, text);
@@ -119,6 +146,8 @@ pub struct LiveDto {
     pub session: Option<Session>,
     pub session_count: usize,
     pub usage: Option<Usage>,
+    pub five_hour_forecast: Option<Forecast>,
+    pub seven_day_forecast: Option<Forecast>,
     pub statusline_seen: bool,
 }
 
@@ -170,7 +199,10 @@ fn pick(inner: &LiveInner) -> Option<&Session> {
 impl Live {
     pub fn dto(&self) -> LiveDto {
         let inner = self.inner.lock().unwrap();
+        let now_s = (now_ms() / 1000) as i64;
         LiveDto {
+            five_hour_forecast: inner.five_hour.forecast(&FIVE_HOUR, now_s),
+            seven_day_forecast: inner.seven_day.forecast(&SEVEN_DAY, now_s),
             connected: inner.connected,
             server_ok: inner.server_ok,
             server_error: inner.server_error.clone(),
@@ -192,6 +224,30 @@ pub fn decide(live: &Live, id: &str, d: Decision) -> bool {
     }
 }
 
+/// Line up a task for when Claude finishes. Returns false if there's no such session or no room.
+pub fn queue_task(live: &Live, session: &str, task: &str) -> bool {
+    let task = task.trim();
+    let mut inner = live.inner.lock().unwrap();
+    let Some(s) = inner.sessions.get_mut(session) else { return false };
+    if task.is_empty() || task.chars().count() > MAX_TASK_CHARS || s.queued.len() >= MAX_QUEUED {
+        return false;
+    }
+    s.queued.push(task.into());
+    true
+}
+
+/// Take a task off the list. It must still be the one the user saw at that place, because
+/// Claude may have picked up the first task in the meantime.
+pub fn unqueue_task(live: &Live, session: &str, index: usize, task: &str) -> bool {
+    let mut inner = live.inner.lock().unwrap();
+    let Some(s) = inner.sessions.get_mut(session) else { return false };
+    if s.queued.get(index).map(String::as_str) != Some(task) {
+        return false;
+    }
+    s.queued.remove(index);
+    true
+}
+
 pub fn emit(app: &AppHandle) {
     let dto = app.state::<Live>().dto();
     let _ = Emitter::emit(app, "live", dto);
@@ -209,6 +265,7 @@ fn handle<C: Ctx>(ctx: &C, path: &str, body: &str) -> String {
     let id = v.get("session_id").and_then(|x| x.as_str()).unwrap_or("unknown").to_string();
     let event = v.get("hook_event_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
     let now = now_ms();
+    let mut next_task = None;
     match path {
         "/scuttle/hook" => {
             // Any newer event from this session means an earlier held request is stale
@@ -219,7 +276,12 @@ fn handle<C: Ctx>(ctx: &C, path: &str, body: &str) -> String {
             }
             let sess = inner.sessions.entry(id.clone()).or_insert_with(|| Session::new(&id));
             claude::apply_hook(sess, &v, now);
+            if event == "Stop" && !sess.queued.is_empty() && !claude::waiting_on_agents(&v) {
+                next_task = Some(sess.queued.remove(0));
+                sess.state = "thinking".into();
+            }
             if sess.state == "sleeping" {
+                sess.queued.clear();
                 // Session ended: forget it shortly (keep it one cycle so the crab can doze off).
                 sess.updated_ms = now.saturating_sub(FORGET_MS - 5000);
             }
@@ -234,8 +296,11 @@ fn handle<C: Ctx>(ctx: &C, path: &str, body: &str) -> String {
             }
             let usage = claude::apply_statusline(sess, &v);
             let model_max = sess.model.clone().zip(sess.context_max);
-            if usage.is_some() {
-                inner.usage = usage;
+            if let Some(u) = usage {
+                let now_s = (now / 1000) as i64;
+                inner.five_hour.record(&FIVE_HOUR, now_s, u.five_hour_used, u.five_hour_resets);
+                inner.seven_day.record(&SEVEN_DAY, now_s, u.seven_day_used, u.seven_day_resets);
+                inner.usage = Some(u);
             }
             if let Some((m, max)) = model_max {
                 inner.known_max.insert(m, max);
@@ -267,6 +332,9 @@ fn handle<C: Ctx>(ctx: &C, path: &str, body: &str) -> String {
     drop(inner);
     ctx.push();
 
+    if let Some(task) = next_task {
+        return next_task_json(&task);
+    }
     let Some((approval_id, rx)) = wait else { return "{}".into() };
     let decision = match rx.recv_timeout(ctx.hold()) {
         Ok(d) => d,
@@ -466,8 +534,16 @@ fn poll_once(app: &AppHandle) {
         }
     }
     let before = inner.sessions.len();
-    inner.sessions.retain(|_, s| now.saturating_sub(s.updated_ms) < FORGET_MS);
+    inner.sessions.retain(|_, s| {
+        let keep = if s.queued.is_empty() { FORGET_MS } else { FORGET_QUEUED_MS };
+        now.saturating_sub(s.updated_ms) < keep
+    });
     changed |= inner.sessions.len() != before;
+    // The forecast moves with the clock, even when no new numbers come in.
+    if inner.usage.is_some() && now.saturating_sub(inner.forecast_pushed_ms) >= FORECAST_EVERY_MS {
+        inner.forecast_pushed_ms = now;
+        changed = true;
+    }
     drop(inner);
     if changed {
         emit(app);
@@ -731,6 +807,88 @@ mod tests {
         assert_eq!(hook(port, perm("echo hi")), "{}");
         assert!(t.elapsed() < Duration::from_millis(200));
         assert_eq!(state(&ctx), "waiting", "the crab still shows Claude needs you");
+    }
+
+    fn queue(ctx: &TestCtx) -> Vec<String> {
+        ctx.live.inner.lock().unwrap().sessions["s1"].queued.clone()
+    }
+
+    #[test]
+    fn e2e_next_tasks_are_handed_over_in_order() {
+        let (ctx, port) = start();
+        hook(port, ev("UserPromptSubmit"));
+        assert!(queue_task(&ctx.live, "s1", "  fix the \"login\" page\nthen test it "));
+        assert!(queue_task(&ctx.live, "s1", "update the README"));
+        assert_eq!(hook(port, ev("PostToolUse")), "{}", "only handed over when Claude finishes");
+
+        let reply: Value = serde_json::from_str(&hook(port, ev("Stop"))).unwrap();
+        assert_eq!(reply["decision"], "block");
+        assert!(reply["reason"].as_str().unwrap().ends_with("fix the \"login\" page\nthen test it"));
+        assert_eq!(state(&ctx), "thinking", "no celebration yet");
+        assert_eq!(queue(&ctx), ["update the README"]);
+
+        assert!(hook(port, ev("Stop")).contains("update the README"));
+        assert_eq!(hook(port, ev("Stop")), "{}", "nothing left: Claude stops normally");
+        assert_eq!(state(&ctx), "done");
+    }
+
+    #[test]
+    fn e2e_next_task_goes_only_to_its_own_session() {
+        let (ctx, port) = start();
+        hook(port, ev("UserPromptSubmit"));
+        assert!(queue_task(&ctx.live, "s1", "mine"));
+        let mut other = ev("Stop");
+        other["session_id"] = "s2".into();
+        assert_eq!(hook(port, other), "{}");
+        assert_eq!(queue(&ctx), ["mine"]);
+    }
+
+    #[test]
+    fn e2e_next_task_survives_errors_and_background_agents() {
+        let (ctx, port) = start();
+        hook(port, ev("UserPromptSubmit"));
+        assert!(queue_task(&ctx.live, "s1", "later"));
+        assert_eq!(hook(port, ev("StopFailure")), "{}");
+        let mut stop = ev("Stop");
+        stop["background_tasks"] = serde_json::json!([{ "id": "t", "type": "subagent", "status": "running" }]);
+        assert_eq!(hook(port, stop.clone()), "{}", "Claude will be back when the agent finishes");
+        assert_eq!(queue(&ctx), ["later"]);
+        stop["background_tasks"][0]["type"] = "shell".into();
+        assert!(hook(port, stop).contains("later"), "a dev server doesn't hold it up");
+    }
+
+    #[test]
+    fn next_task_list_limits_and_removal() {
+        let (ctx, port) = start();
+        assert!(!queue_task(&ctx.live, "s1", "no such session"));
+        hook(port, ev("UserPromptSubmit"));
+        assert!(!queue_task(&ctx.live, "s1", "   "));
+        assert!(!queue_task(&ctx.live, "s1", &"x".repeat(MAX_TASK_CHARS + 1)));
+        for i in 0..MAX_QUEUED {
+            assert!(queue_task(&ctx.live, "s1", &format!("task {i}")));
+        }
+        assert!(!queue_task(&ctx.live, "s1", "one too many"));
+        assert!(!unqueue_task(&ctx.live, "s1", 0, "task 1"), "the list moved on");
+        assert!(unqueue_task(&ctx.live, "s1", 1, "task 1"));
+        assert_eq!(queue(&ctx), ["task 0", "task 2", "task 3", "task 4"]);
+        hook(port, ev("SessionEnd"));
+        assert!(queue(&ctx).is_empty());
+    }
+
+    #[test]
+    fn e2e_statusline_forecast() {
+        let (ctx, port) = start();
+        // An hour into the 5-hour window and 80% gone: about 15 minutes left.
+        let resets = (now_ms() / 1000) as i64 + 4 * 3600;
+        let body = serde_json::json!({ "session_id": "s1",
+            "rate_limits": { "five_hour": { "used_percentage": 80.0, "resets_at": resets } } });
+        send(port, "POST", "/scuttle/statusline", &body.to_string(), "");
+        let dto = serde_json::to_value(ctx.live.dto()).unwrap();
+        let f = &dto["fiveHourForecast"];
+        assert_eq!(f["warn"], true);
+        let left = f["runsOutAt"].as_i64().unwrap() - (now_ms() / 1000) as i64;
+        assert!((880..=905).contains(&left), "{left}");
+        assert!(dto["sevenDayForecast"].is_null());
     }
 
     #[test]

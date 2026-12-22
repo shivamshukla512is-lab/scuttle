@@ -8,6 +8,8 @@ import type { Layout, LiveDto, MascotPack, MascotState, PendingApproval, Setting
 
 const CARD_W = 360;
 const DRAG_THRESHOLD = 4;
+/** A limit warning closes itself after this long, unless you're using the card. */
+const WARNING_MS = 15_000;
 
 /** Running inside Tauri, or just `npm run dev` in a browser (for UI work)? */
 const IN_TAURI = "__TAURI_INTERNALS__" in window;
@@ -22,10 +24,13 @@ const PREVIEW_LIVE: LiveDto = {
   sessionCount: 1,
   session: {
     id: "preview", project: "scuttle", state: "working", model: "Opus 5.5", effort: "medium",
-    contextUsed: 163_000, contextMax: 200_000, written: 83_000, costUsd: null, pending: null, hooked: true, updatedMs: 0,
+    contextUsed: 163_000, contextMax: 200_000, written: 83_000, costUsd: null, pending: null,
+    queued: ["Update the README with the new screenshots"], hooked: true, updatedMs: 0,
   },
   statuslineSeen: true,
-  usage: { fiveHourUsed: 24, fiveHourResets: Date.now() / 1000 + 7200, sevenDayUsed: 61, sevenDayResets: Date.now() / 1000 + 3 * 86400 },
+  fiveHourForecast: { runsOutAt: Date.now() / 1000 + 40 * 60, warn: true },
+  sevenDayForecast: { runsOutAt: null, warn: false },
+  usage: { fiveHourUsed: 78, fiveHourResets: Date.now() / 1000 + 7200, sevenDayUsed: 61, sevenDayResets: Date.now() / 1000 + 3 * 86400 },
 };
 
 const COLLAPSED: Layout = {
@@ -50,6 +55,8 @@ export default function App() {
   const [fakeApproval, setFakeApproval] = useState(false);
   /** The pending prompt the user hid, so it doesn't keep popping back. */
   const [hiddenPending, setHiddenPending] = useState<string | null>(null);
+  /** Half-typed next tasks, per session, so they survive closing the card or switching sessions. */
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [walk, setWalk] = useState<Walk>({ moving: false, facingLeft: true });
   const [wantOpen, setWantOpen] = useState(!IN_TAURI);
 
@@ -123,6 +130,33 @@ export default function App() {
     if (state === "waiting" && settings.autoPeek) setWantOpen(true);
   }, [state, settings.autoPeek, livePending?.approvalId]);
 
+  // Peek once per limit window when it's about to run out.
+  const warned = useRef({ fiveHour: 0, sevenDay: 0 });
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const fiveHourWarn = !!live?.fiveHourForecast?.warn;
+  const sevenDayWarn = !!live?.sevenDayForecast?.warn;
+  useEffect(() => {
+    if (!IN_TAURI || !settings.autoPeek) return;
+    const isNew = (key: "fiveHour" | "sevenDay", warn: boolean, resets: number | null | undefined) => {
+      // Reset times can wobble a little between reports; a new window is hours later.
+      if (!warn || !resets || Math.abs(resets - warned.current[key]) < 1800) return false;
+      warned.current[key] = resets;
+      return true;
+    };
+    const five = isNew("fiveHour", fiveHourWarn, live?.usage?.fiveHourResets);
+    const seven = isNew("sevenDay", sevenDayWarn, live?.usage?.sevenDayResets);
+    if (!five && !seven) return;
+    setWantOpen((open) => {
+      if (!open) {
+        window.setTimeout(() => {
+          if (!document.hasFocus() && stateRef.current !== "waiting") setWantOpen(false);
+        }, WARNING_MS);
+      }
+      return true;
+    });
+  }, [fiveHourWarn, sevenDayWarn, live?.usage?.fiveHourResets, live?.usage?.sevenDayResets, settings.autoPeek]);
+
   // ── Open/close the card: measure it, then ask Rust to size the window ──────
   useLayoutEffect(() => {
     const el = cardRef.current;
@@ -182,6 +216,24 @@ export default function App() {
     if (decision !== "ask") setWantOpen(false);
   };
 
+  const sessionId = live?.session?.id ?? "";
+  const setDraft = (id: string, text: string) => setDrafts((d) => ({ ...d, [id]: text }));
+
+  const onQueue = async () => {
+    const task = (drafts[sessionId] ?? "").trim();
+    if (!task) return;
+    if (!IN_TAURI) {
+      setLive((l) => l?.session ? { ...l, session: { ...l.session, queued: [...l.session.queued, task] } } : l);
+    } else if (!(await invoke<boolean>("queue_task", { session: sessionId, task }))) {
+      return; // keep what they typed
+    }
+    setDraft(sessionId, "");
+  };
+
+  const onUnqueue = (index: number, task: string) => {
+    if (IN_TAURI) invoke("unqueue_task", { session: sessionId, index, task });
+  };
+
   const onConnect = async () => {
     if (!IN_TAURI) return;
     try {
@@ -223,6 +275,10 @@ export default function App() {
           }}
           onConnect={onConnect}
           onDecide={onDecide}
+          draft={drafts[sessionId] ?? ""}
+          onDraft={(text) => setDraft(sessionId, text)}
+          onQueue={onQueue}
+          onUnqueue={onUnqueue}
           onDismissApproval={() => {
             if (fakeApproval) setFakeApproval(false);
             else setHiddenPending(pendingKey);

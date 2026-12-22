@@ -1,6 +1,7 @@
 mod claude;
 mod config;
 mod connect;
+mod forecast;
 mod geometry;
 mod live;
 mod platform;
@@ -229,6 +230,21 @@ fn decide_approval(app: AppHandle, id: String, decision: String) -> bool {
         _ => live::Decision::Ask,
     };
     live::decide(app.state::<live::Live>().inner(), &id, d)
+}
+
+/// The card's "up next" box: line up a task for when this session finishes.
+#[tauri::command]
+fn queue_task(app: AppHandle, session: String, task: String) -> bool {
+    let ok = live::queue_task(app.state::<live::Live>().inner(), &session, &task);
+    live::emit(&app);
+    ok
+}
+
+#[tauri::command]
+fn unqueue_task(app: AppHandle, session: String, index: usize, task: String) -> bool {
+    let ok = live::unqueue_task(app.state::<live::Live>().inner(), &session, index, &task);
+    live::emit(&app);
+    ok
 }
 
 #[tauri::command]
@@ -498,6 +514,8 @@ pub fn run() {
             connect_claude,
             disconnect_claude,
             decide_approval,
+            queue_task,
+            unqueue_task,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Scuttle")

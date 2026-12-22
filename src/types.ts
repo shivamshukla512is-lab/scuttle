@@ -79,6 +79,8 @@ export interface LiveSession {
   written: number;
   costUsd: number | null;
   pending: PendingApproval | null;
+  /** Tasks lined up for when Claude finishes, in order. */
+  queued: string[];
   /** False = no hooks yet, the state is a guess from the transcript. */
   hooked: boolean;
   updatedMs: number;
@@ -91,6 +93,14 @@ export interface Usage {
   sevenDayResets: number | null;
 }
 
+/** Where a limit is heading at the recent pace. */
+export interface Forecast {
+  /** Seconds since epoch; null = it lasts until the reset. */
+  runsOutAt: number | null;
+  /** Close enough to interrupt the user. */
+  warn: boolean;
+}
+
 export interface LiveDto {
   connected: boolean;
   serverOk: boolean;
@@ -99,6 +109,9 @@ export interface LiveDto {
   session: LiveSession | null;
   sessionCount: number;
   usage: Usage | null;
+  /** Null until there's enough to go on. */
+  fiveHourForecast: Forecast | null;
+  sevenDayForecast: Forecast | null;
   /** Claude Code has run Scuttle's status line (true in a terminal, false in the desktop app). */
   statuslineSeen: boolean;
 }

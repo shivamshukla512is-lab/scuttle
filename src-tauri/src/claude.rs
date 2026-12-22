@@ -40,6 +40,8 @@ pub struct Session {
     pub cost_usd: Option<f64>,
     /// What Claude is waiting on you for (permission or a question).
     pub pending: Option<Pending>,
+    /// Tasks the user lined up on the card, handed to Claude one at a time as it finishes.
+    pub queued: Vec<String>,
     /// True once we've received a hook event (exact states). False = guessing from the transcript.
     pub hooked: bool,
     /// Milliseconds since the Unix epoch of the last activity.
@@ -143,6 +145,14 @@ pub fn tool_detail(tool: &str, input: Option<&Value>) -> String {
     } else {
         text
     }
+}
+
+/// Claude stopped, but only until this background work wakes it up again: not really done.
+/// Shell commands don't count, since a dev server can run forever.
+pub fn waiting_on_agents(v: &Value) -> bool {
+    v.get("background_tasks").and_then(|t| t.as_array()).is_some_and(|tasks| {
+        tasks.iter().any(|t| matches!(t.get("type").and_then(|x| x.as_str()), Some("subagent" | "workflow")))
+    })
 }
 
 fn effort_of(v: &Value) -> Option<String> {
