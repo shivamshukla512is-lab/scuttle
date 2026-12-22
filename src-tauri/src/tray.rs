@@ -1,6 +1,6 @@
 //! System tray icon and its right-click menu.
 
-use crate::{emit_settings, mascots, reset_position, set_visible, AppState};
+use crate::{emit_settings, mascots, reset_position, toggle_visible, AppState};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
@@ -83,13 +83,7 @@ fn on_menu(app: &AppHandle, id: &str) {
         "quit" => app.exit(0),
         "reset" => reset_position(app),
         "toggle-visible" => {
-            let hidden = {
-                let state = app.state::<AppState>();
-                let mut inner = state.inner.lock().unwrap();
-                inner.hidden_by_user = !inner.hidden_by_user;
-                inner.hidden_by_user
-            };
-            set_visible(app, !hidden);
+            toggle_visible(app);
             refresh(app);
         }
         "claude" => {

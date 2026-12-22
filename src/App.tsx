@@ -4,9 +4,11 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Mascot, BOX } from "./mascot/Mascot";
 import { HudCard } from "./components/HudCard";
-import type { Layout, LiveDto, MascotPack, MascotState, PendingApproval, Settings, Walk } from "./types";
+import type { Layout, LiveDto, MascotPack, MascotState, PendingApproval, Settings, Walk, Gaze } from "./types";
 
+/** Matches CARD_LOGICAL in lib.rs. */
 const CARD_W = 360;
+const CARD_GAP = 6;
 const DRAG_THRESHOLD = 4;
 /** A limit warning closes itself after this long, unless you're using the card. */
 const WARNING_MS = 15_000;
@@ -33,20 +35,14 @@ const PREVIEW_LIVE: LiveDto = {
   usage: { fiveHourUsed: 78, fiveHourResets: Date.now() / 1000 + 7200, sevenDayUsed: 61, sevenDayResets: Date.now() / 1000 + 3 * 86400 },
 };
 
-const COLLAPSED: Layout = {
+/** Used until Rust answers, and in the browser preview so the card can be designed without it. */
+const INITIAL: Layout = {
   expanded: false, growUp: true, growLeft: true,
-  crabX: 0, crabY: 0, cardX: 0, cardY: 0, cardW: 0, cardH: 0,
+  crabX: 14 + CARD_W - BOX, crabY: IN_TAURI ? 0 : 640, cardMaxH: 620,
 };
 
-/** Browser-preview layout so the card can be designed without the Rust side. */
-function previewLayout(expanded: boolean, cardH: number): Layout {
-  return expanded
-    ? { expanded, growUp: true, growLeft: true, crabX: CARD_W - BOX, crabY: cardH + 6, cardX: 0, cardY: 0, cardW: CARD_W, cardH }
-    : COLLAPSED;
-}
-
 export default function App() {
-  const [layout, setLayout] = useState<Layout>(COLLAPSED);
+  const [layout, setLayout] = useState<Layout>(INITIAL);
   const [settings, setSettings] = useState<Settings>({ autoPeek: true, activeMascot: "crab", debug: true, approvals: true });
   const [pack, setPack] = useState<MascotPack | null>(null);
   const [live, setLive] = useState<LiveDto | null>(IN_TAURI ? null : PREVIEW_LIVE);
@@ -57,12 +53,15 @@ export default function App() {
   const [hiddenPending, setHiddenPending] = useState<string | null>(null);
   /** Half-typed next tasks, per session, so they survive closing the card or switching sessions. */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [walk, setWalk] = useState<Walk>({ moving: false, facingLeft: true });
+  const [walk, setWalk] = useState<Walk>({ mode: "still", facingLeft: true });
+  const [gaze, setGaze] = useState<Gaze>({ x: 0, y: 0 });
+  /** Ducked out of sight. Starts that way, so the crab climbs up when Scuttle opens. */
+  const [away, setAway] = useState(IN_TAURI);
   const [wantOpen, setWantOpen] = useState(!IN_TAURI);
 
   const cardRef = useRef<HTMLDivElement>(null);
   const lastBlurClose = useRef(0);
-  const drag = useRef<{ x: number; y: number; dragging: boolean; busy: boolean } | null>(null);
+  const drag = useRef<{ x: number; y: number; grabX: number; grabY: number; dragging: boolean } | null>(null);
 
   // ── Initial load + events from Rust ────────────────────────────────────────
   const loadPack = useCallback(() => {
@@ -80,6 +79,8 @@ export default function App() {
       listen<Settings>("settings", (e) => setSettings(e.payload)),
       listen("mascot-changed", loadPack),
       listen<Walk>("walk", (e) => setWalk(e.payload)),
+      listen<Gaze>("gaze", (e) => setGaze(e.payload)),
+      listen<boolean>("away", (e) => setAway(e.payload)),
       listen<LiveDto>("live", (e) => setLive(e.payload)),
       listen("toggle-card", () => {
         // A tray click first blurs the window (closing the card); don't immediately reopen it.
@@ -95,6 +96,7 @@ export default function App() {
         }
       }),
     ];
+    Promise.all(unlisten).then(() => invoke("ui_ready"));
     return () => unlisten.forEach((p) => p.then((f) => f()));
   }, [loadPack]);
 
@@ -157,13 +159,13 @@ export default function App() {
     });
   }, [fiveHourWarn, sevenDayWarn, live?.usage?.fiveHourResets, live?.usage?.sevenDayResets, settings.autoPeek]);
 
-  // ── Open/close the card: measure it, then ask Rust to size the window ──────
+  // ── Open/close the card: measure it, then tell Rust how much of the window it needs ──
   useLayoutEffect(() => {
     const el = cardRef.current;
     const sync = () => {
       const h = el?.offsetHeight ?? 0;
-      if (!IN_TAURI) return setLayout(previewLayout(wantOpen, h));
-      invoke<Layout>("set_expanded", { expanded: wantOpen, cardW: CARD_W, cardH: h }).then(setLayout);
+      if (!IN_TAURI) return setLayout((l) => ({ ...l, expanded: wantOpen }));
+      invoke<Layout>("set_expanded", { expanded: wantOpen, cardH: h }).then(setLayout);
     };
     sync();
     if (!el || !wantOpen) return;
@@ -182,33 +184,31 @@ export default function App() {
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     (e.target as Element).setPointerCapture(e.pointerId);
-    drag.current = { x: e.screenX, y: e.screenY, dragging: false, busy: false };
+    drag.current = {
+      x: e.screenX, y: e.screenY,
+      // Where on the crab you took hold, so it stays under the mouse.
+      grabX: e.clientX - layout.crabX, grabY: e.clientY - layout.crabY,
+      dragging: false,
+    };
   };
 
-  const onPointerMove = async (e: React.PointerEvent) => {
+  // Rust follows the mouse itself once a drag starts, so all we do is say when.
+  const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
-    if (!d || !IN_TAURI) return;
-    if (!d.dragging) {
-      if (Math.hypot(e.screenX - d.x, e.screenY - d.y) < DRAG_THRESHOLD) return;
-      d.dragging = true;
-      d.busy = true;
-      setWantOpen(false);
-      setLayout(await invoke<Layout>("drag_begin"));
-      d.busy = false;
-      return;
-    }
-    if (d.busy) return; // skip moves while the last one is in flight
-    d.busy = true;
-    await invoke("drag_move");
-    d.busy = false;
+    if (!d || d.dragging || !IN_TAURI) return;
+    if (Math.hypot(e.screenX - d.x, e.screenY - d.y) < DRAG_THRESHOLD) return;
+    d.dragging = true;
+    setWantOpen(false);
+    invoke("drag_begin", { grabX: d.grabX, grabY: d.grabY });
   };
 
-  const onPointerUp = async () => {
+  // `cancelled`: the pointer was taken away mid-press, so put the crab down but don't open the card.
+  const endPress = (cancelled: boolean) => {
     const d = drag.current;
     drag.current = null;
     if (!d) return;
-    if (d.dragging) setLayout(await invoke<Layout>("drag_end"));
-    else setWantOpen((o) => !o);
+    if (d.dragging) invoke<Layout>("drag_end").then(setLayout);
+    else if (!cancelled) setWantOpen((o) => !o);
   };
 
   const onDecide = async (id: string, decision: "allow" | "deny" | "ask") => {
@@ -246,16 +246,17 @@ export default function App() {
   const showCard = wantOpen && layout.expanded;
 
   return (
-    <div className="root">
+    <div className={`root${away ? " away" : ""}`}>
       <div
         className="crab-hit"
         style={{ left: layout.crabX, top: layout.crabY, width: BOX, height: BOX }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
+        onPointerUp={() => endPress(false)}
+        onLostPointerCapture={() => endPress(true)}
         title="Scuttle: click for details, drag to move"
       >
-        <Mascot pack={pack} state={state} walk={walk} />
+        <Mascot pack={pack} state={state} walk={walk} gaze={gaze} />
       </div>
 
       {wantOpen && (
@@ -268,9 +269,12 @@ export default function App() {
           debug={settings.debug}
           growUp={layout.growUp}
           style={{
-            left: layout.cardX,
-            top: layout.cardY,
+            left: layout.growLeft ? layout.crabX + BOX - CARD_W : layout.crabX,
+            ...(layout.growUp
+              ? { bottom: `calc(100% - ${layout.crabY - CARD_GAP}px)` }
+              : { top: layout.crabY + BOX + CARD_GAP }),
             width: CARD_W,
+            maxHeight: layout.cardMaxH,
             visibility: showCard ? "visible" : "hidden",
           }}
           onConnect={onConnect}

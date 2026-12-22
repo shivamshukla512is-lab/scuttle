@@ -20,6 +20,10 @@ impl Rect {
         self.y + self.h
     }
     #[allow(dead_code)] // used by the Windows-only code
+    pub fn covers(&self, o: &Rect) -> bool {
+        self.x <= o.x && self.y <= o.y && self.right() >= o.right() && self.bottom() >= o.bottom()
+    }
+    #[allow(dead_code)] // used by the Windows-only code
     pub fn contains_point(&self, px: i32, py: i32) -> bool {
         px >= self.x && px < self.right() && py >= self.y && py < self.bottom()
     }
@@ -119,51 +123,54 @@ pub fn snap(env: &Env, x: i32, y: i32, crab: i32) -> (i32, i32) {
     (nx, ny)
 }
 
-/// Window placement for the collapsed or expanded state.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Gap between the crab and its card, and the see-through margin that leaves room for the card's
+/// shadow (logical px).
+const CARD_GAP: f64 = 6.0;
+const CARD_MARGIN: f64 = 14.0;
+
+/// How the window is laid out around the crab.
+///
+/// The window is always big enough for the open card, so opening it never resizes anything (a
+/// resize shows the crab in the wrong place for a frame). `region` says which parts are really
+/// there: everything outside it is invisible and lets clicks through to the desktop.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Placement {
-    /// Window rectangle on screen.
-    pub window: Rect,
-    /// Crab and card positions inside the window.
+    pub size: (i32, i32),
+    /// Crab position inside the window. The same whether the card is open or closed.
     pub crab: (i32, i32),
-    pub card: Rect,
+    pub region: Vec<Rect>,
+    /// Tallest card that still fits on the screen.
+    pub card_max_h: i32,
     pub grow_up: bool,
     pub grow_left: bool,
 }
 
-pub fn place(env: &Env, crab_pos: (i32, i32), crab: i32, card: Option<(i32, i32)>) -> Placement {
-    let (cx, cy) = crab_pos;
-    let Some((cw, ch)) = card else {
-        return Placement {
-            window: Rect::new(cx, cy, crab, crab),
-            crab: (0, 0),
-            card: Rect::new(0, 0, 0, 0),
-            grow_up: true,
-            grow_left: true,
-        };
-    };
-    let gap = env.px(6.0);
-    let m = env.monitor;
+/// `home` is where the crab lives, not where it has wandered to, so a stroll can't flip the layout.
+/// `card_max` is the most the card may ever need; `card_h` is its current height while open.
+pub fn place(env: &Env, home: (i32, i32), crab: i32, card_max: (i32, i32), card_h: Option<i32>) -> Placement {
+    let (gap, margin) = (env.px(CARD_GAP), env.px(CARD_MARGIN));
+    let (cx, cy) = home;
+    let (m, w) = (env.monitor, env.work);
     let grow_up = cy + crab / 2 > m.y + m.h / 2;
     let grow_left = cx + crab / 2 > m.x + m.w / 2;
 
-    let ww = cw.max(crab);
-    let wh = ch + gap + crab;
-    let mut wx = if grow_left { cx + crab - ww } else { cx };
-    let mut wy = if grow_up { cy + crab - wh } else { cy };
-    // Keep the window on the monitor; the crab keeps its screen position.
-    wx = wx.clamp(m.x, (m.right() - ww).max(m.x));
-    wy = wy.clamp(m.y, (m.bottom() - wh).max(m.y));
+    let room = if grow_up { cy - w.y } else { w.bottom() - (cy + crab) } - gap - margin;
+    let card_w = card_max.0.max(crab);
+    let card_max_h = card_max.1.min(room).max(0);
 
-    let crab_in = (cx - wx, cy - wy);
-    let card_y = if grow_up { crab_in.1 - gap - ch } else { crab_in.1 + crab + gap };
-    Placement {
-        window: Rect::new(wx, wy, ww, wh),
-        crab: crab_in,
-        card: Rect::new(0, card_y.max(0), ww, ch),
-        grow_up,
-        grow_left,
+    let size = (card_w + 2 * margin, crab + gap + card_max_h + margin);
+    let crab_in = (
+        if grow_left { margin + card_w - crab } else { margin },
+        if grow_up { size.1 - crab } else { 0 },
+    );
+    let mut region = vec![Rect::new(crab_in.0, crab_in.1, crab, crab)];
+    if let Some(h) = card_h {
+        // The card, its shadow, and the gap down to the crab.
+        let h = h.min(card_max_h) + gap + margin;
+        let y = if grow_up { crab_in.1 - h } else { crab };
+        region.push(Rect::new(0, y, size.0, h));
     }
+    Placement { size, crab: crab_in, region, card_max_h, grow_up, grow_left }
 }
 
 #[cfg(test)]
@@ -218,20 +225,35 @@ mod tests {
     #[test]
     fn card_grows_up_and_left_from_bottom_right() {
         let env = env_1080p(1.0);
-        let p = place(&env, (1620, 968), 64, Some((360, 220)));
+        let p = place(&env, (1620, 968), 64, (360, 620), Some(220));
         assert!(p.grow_up && p.grow_left);
-        // Crab stays put on screen
-        assert_eq!(p.window.x + p.crab.0, 1620);
-        assert_eq!(p.window.y + p.crab.1, 968);
-        assert_eq!(p.card.y, 0);
+        assert_eq!(p.crab.1 + 64, p.size.1, "nothing hangs below the crab's feet");
+        assert_eq!(p.region[1].bottom(), p.crab.1, "the card's area stops at the crab");
     }
 
     #[test]
     fn card_grows_down_and_right_from_top_left() {
         let env = env_1080p(1.0);
-        let p = place(&env, (0, 0), 64, Some((360, 220)));
+        let p = place(&env, (0, 0), 64, (360, 620), Some(220));
         assert!(!p.grow_up && !p.grow_left);
-        assert_eq!(p.crab, (0, 0));
-        assert_eq!(p.card.y, 64 + 6);
+        assert_eq!(p.crab.1, 0);
+        assert_eq!(p.region[1].y, 64);
+    }
+
+    #[test]
+    fn opening_the_card_moves_nothing() {
+        let env = env_1080p(1.5);
+        let shut = place(&env, (1500, 900), 96, (540, 930), None);
+        let open = place(&env, (1500, 900), 96, (540, 930), Some(400));
+        assert_eq!((shut.size, shut.crab), (open.size, open.crab));
+        assert_eq!(shut.region, vec![Rect::new(shut.crab.0, shut.crab.1, 96, 96)], "only the crab takes clicks");
+    }
+
+    #[test]
+    fn card_height_is_capped_by_the_screen() {
+        let env = env_1080p(1.0);
+        let p = place(&env, (900, 560), 64, (360, 620), None);
+        assert!(p.grow_up);
+        assert_eq!(p.card_max_h, 560 - 6 - 14);
     }
 }

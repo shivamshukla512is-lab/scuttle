@@ -17,10 +17,8 @@ export interface Layout {
   growLeft: boolean;
   crabX: number;
   crabY: number;
-  cardX: number;
-  cardY: number;
-  cardW: number;
-  cardH: number;
+  /** Room for the card before it would leave the screen. */
+  cardMaxH: number;
 }
 
 export interface Settings {
@@ -51,9 +49,16 @@ export interface MascotPack {
   states: Partial<Record<PackState, StateAsset>>;
 }
 
+/** How the crab is moving across the screen (from Rust's motion.rs). */
 export interface Walk {
-  moving: boolean;
+  mode: "still" | "walk" | "carried" | "fall";
   facingLeft: boolean;
+}
+
+/** Which way the mouse is from the crab: -1, 0 or 1 each way. Zero when it's far away. */
+export interface Gaze {
+  x: number;
+  y: number;
 }
 
 export interface PendingApproval {

@@ -71,7 +71,7 @@ Status: **draft for review.** No code until this plan is approved.
 ### Staying correct when things change
 Re-run the perch math on `WM_DISPLAYCHANGE`, `WM_DPICHANGED`, `WM_SETTINGCHANGE` (taskbar moved or resized), and a light 2-second safety poll.
 - **Taskbar auto-hide:** detected via `ABM_GETSTATE`. The crab perches on the screen edge and hops up when the taskbar slides in.
-- **Fullscreen apps and games:** `SHQueryUserNotificationState` is checked, and the crab hides while something is fullscreen, unless it's in an alert state.
+- **Fullscreen apps and games:** the front window on the crab's own monitor is checked, and the crab ducks away while it is fullscreen, unless it's in an alert state.
 - **Topmost drift:** Windows sometimes drops topmost windows behind the taskbar after a taskbar click, so topmost is re-asserted with `SetWindowPos(HWND_TOPMOST, …, SWP_NOACTIVATE)` on focus changes.
 
 ### Dragging and snapping
@@ -196,18 +196,18 @@ scuttle/
 
 ## 6. The crab (sprite plan)
 
-- **Size:** 32×32 pixel art, drawn at 2× or 3× with crisp scaling (`image-rendering: pixelated`). One sprite sheet with a row per state.
-- **Palette:** our own (coral shell, cream belly, dark outline, accent glow per state).
+- **Size:** 26×26 art pixels. Each one covers a whole number of screen pixels at every DPI, so it stays crisp.
+- **Palette:** our own (coral shell, dark outline, pink cheeks). No glows: moods read from the pose alone.
 
-| State | Animation | Accent |
-|---|---|---|
-| Idle | slow breathing, occasional blink | none |
-| Thinking | eyes look up, soft pulsing glow | blue |
-| Working | scuttles sideways back and forth along the taskbar | blue |
-| Waiting | claws raised, bounce, "!" bubble | amber |
-| Done | claw-clap jump with pixel sparkles | green |
-| Error | dizzy X eyes, wobble | red |
-| Sleeping | "z z z", shell closed | dim |
+| State | Animation |
+|---|---|
+| Idle | breathes, blinks, watches the mouse; now and then waves, snips, dances, blows a bubble, stretches or dozes off |
+| Thinking | eyes up, claw to chin, dots |
+| Working | strolls along the taskbar with breaks, tapping its claws when it stops |
+| Waiting | hops and waves both claws under a "!" |
+| Done | jumps with pixel confetti |
+| Error | tipped on its back, legs kicking |
+| Sleeping | tucked in, "z z z" |
 
 Sprites start as code-generated pixel grids, so they're easy to tweak and the sources live in the repo.
 
