@@ -4,12 +4,12 @@ You can swap the crab for any animated character you like, such as a walking dog
 
 ## Install a pack
 
-1. Right-click the Scuttle tray icon → **Mascots → Import Mascot (.zip)...**
+1. Click the crab, then the gear, then **Import a character**.
 2. Pick the `.zip`. Scuttle checks it, installs it and switches to it.
 
-You can also drop a pack **folder** straight into `%APPDATA%\Scuttle\mascots\`. It shows up in the menu within a couple of seconds. **Mascots → Open Mascots Folder** takes you there.
+You can also drop a pack **folder** straight into `%APPDATA%\Scuttle\mascots\`. It shows up the next time you open the settings. **Open their folder** takes you there.
 
-Switch back to the crab at any time from the same menu.
+Switch back to the crab at any time in the settings.
 
 ## Make a pack
 
@@ -46,7 +46,7 @@ A pack is a folder (or a `.zip` of one) with an image per state:
 
 | Key | Meaning | Default |
 |---|---|---|
-| `name` | Name shown in the tray menu | folder name |
+| `name` | Name shown in the settings | folder name |
 | `autoFlip` | Mirror the walk animation when walking left | `true` |
 | `facing` | Which way your art faces: `"right"` or `"left"` | `"right"` |
 | `pixelated` | Crisp scaling for pixel art | `false` |

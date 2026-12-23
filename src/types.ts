@@ -17,15 +17,30 @@ export interface Layout {
   growLeft: boolean;
   crabX: number;
   crabY: number;
+  /** Side of the square the crab is drawn in. */
+  crabSize: number;
   /** Room for the card before it would leave the screen. */
   cardMaxH: number;
 }
 
+/** From config.rs, plus a few things Rust looks up. */
 export interface Settings {
   autoPeek: boolean;
   activeMascot: string;
   debug: boolean;
   approvals: boolean;
+  followApp: boolean;
+  crabSize: "small" | "medium" | "large";
+  wander: boolean;
+  theme: "auto" | "light" | "dark";
+  sound: "off" | "waiting" | "done";
+  limitWarnings: boolean;
+  hideInFullscreen: boolean;
+  claudeConnected: boolean;
+  startWithWindows: boolean;
+  /** Every character installed, the built-in crab first. */
+  mascots: { id: string; name: string }[];
+  version: string;
 }
 
 /** The five states a mascot pack can provide. */

@@ -16,6 +16,7 @@ mod imp {
         MonitorFromWindow, SetWindowRgn, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
         MONITOR_DEFAULTTONULL, RGN_OR,
     };
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT};
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetWindowLongPtrW,
@@ -146,6 +147,13 @@ mod imp {
         }
     }
 
+    /// The sound Windows plays for notifications, so it follows the user's sound scheme and volume.
+    pub fn play_sound() {
+        unsafe {
+            let _ = PlaySoundW(w!("Notification.Default"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
+        }
+    }
+
     struct FrontWindow {
         monitor: HMONITOR,
         bounds: Rect,
@@ -259,6 +267,7 @@ mod imp {
     pub fn wait_frame() {
         std::thread::sleep(std::time::Duration::from_millis(16));
     }
+    pub fn play_sound() {}
     pub fn fullscreen_app_on(_x: i32, _y: i32) -> bool {
         false
     }

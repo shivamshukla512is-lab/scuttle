@@ -263,12 +263,13 @@ pub fn decide(live: &Live, id: &str, d: Decision) -> bool {
     }
 }
 
-/// Line up a task for when Claude finishes. Returns false if there's no such session or no room.
+/// Line up a task for when Claude finishes. Returns false if there's no such session or no
+/// room, or if it's a regular chat in the desktop app, which we have no way to send anything to.
 pub fn queue_task(live: &Live, session: &str, task: &str) -> bool {
     let task = task.trim();
     let mut inner = live.inner.lock().unwrap();
     let Some(s) = inner.sessions.get_mut(session) else { return false };
-    if task.is_empty() || task.chars().count() > MAX_TASK_CHARS || s.queued.len() >= MAX_QUEUED {
+    if s.app || task.is_empty() || task.chars().count() > MAX_TASK_CHARS || s.queued.len() >= MAX_QUEUED {
         return false;
     }
     s.queued.push(task.into());
@@ -490,14 +491,18 @@ fn newest_transcript(projects: &Path) -> Option<(PathBuf, u64)> {
     best
 }
 
-fn poll_once(app: &AppHandle) {
+/// `look_around`: also look for new sessions and re-read Claude Code's settings. That touches every
+/// transcript there is, so it happens less often than following the ones we know.
+fn poll_once(app: &AppHandle, look_around: bool) {
     let live = app.state::<Live>();
     let projects = live.claude_dir.join("projects");
-    let found = newest_transcript(&projects);
-    let connected = connect::is_connected_file(&connect::settings_path(live.claude_dir.parent().unwrap_or(Path::new("."))));
+    let found = if look_around { newest_transcript(&projects) } else { None };
+    let connected = look_around
+        .then(|| connect::is_connected_file(&connect::settings_path(live.claude_dir.parent().unwrap_or(Path::new(".")))));
     let now = now_ms();
 
     let mut inner = live.inner.lock().unwrap();
+    let connected = connected.unwrap_or(inner.connected);
     let mut changed = inner.connected != connected;
     inner.connected = connected;
 
@@ -588,9 +593,11 @@ fn poll_once(app: &AppHandle) {
 }
 
 pub fn start_poller(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        poll_once(&app);
-        std::thread::sleep(Duration::from_millis(1000));
+    std::thread::spawn(move || {
+        for second in 0u64.. {
+            poll_once(&app, second % 4 == 0);
+            std::thread::sleep(Duration::from_millis(1000));
+        }
     });
 }
 

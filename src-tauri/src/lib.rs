@@ -15,18 +15,18 @@ use config::Config;
 use geometry::{place, perch, snap, Env, Rect};
 use motion::{Mode, Mover};
 use serde::Serialize;
+use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::thread::Thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri_plugin_autostart::ManagerExt;
 
 pub use live::statusline_main;
 
-/// Crab box size in logical pixels.
-pub const CRAB_LOGICAL: f64 = 64.0;
 /// Card width and its tallest height, in logical pixels. The width matches CARD_W in App.tsx.
-const CARD_LOGICAL: (f64, f64) = (360.0, 620.0);
+const CARD_LOGICAL: (f64, f64) = (360.0, 680.0);
 /// How long the crab takes to duck out of sight. Matches `.root.away` in styles.css.
 const DUCK: Duration = Duration::from_millis(260);
 /// The crab's eyes follow the mouse within this distance (logical px).
@@ -52,8 +52,6 @@ pub struct Inner {
     alert: bool,
     /// The mascot is in a walking state (thinking/working): stroll along the taskbar.
     walking: bool,
-    /// Last mascot list shown in the tray, to notice packs added by hand.
-    pub mascot_list: Vec<mascots::MascotMeta>,
     pub hidden_by_user: bool,
     hidden_for_fullscreen: bool,
     /// The UI has loaded and is listening, so the crab can make its entrance.
@@ -71,26 +69,25 @@ pub struct LayoutDto {
     grow_left: bool,
     crab_x: f64,
     crab_y: f64,
+    /// Side of the square the crab is drawn in.
+    crab_size: f64,
     card_max_h: f64,
 }
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsDto {
-    auto_peek: bool,
-    active_mascot: String,
-    debug: bool,
-    approvals: bool,
+    #[serde(flatten)]
+    cfg: Config,
+    start_with_windows: bool,
+    mascots: Vec<mascots::MascotMeta>,
+    version: String,
 }
 
 impl Inner {
-    pub fn settings(&self) -> SettingsDto {
-        SettingsDto {
-            auto_peek: self.cfg.auto_peek,
-            active_mascot: self.cfg.active_mascot.clone(),
-            debug: self.cfg.debug,
-            approvals: self.cfg.approvals,
-        }
+    /// The crab's box on this monitor, in physical px.
+    fn crab_px(&self, env: &Env) -> i32 {
+        env.px(self.cfg.crab_size.px())
     }
 
     /// Tell the motion thread something changed.
@@ -115,12 +112,12 @@ fn resolve_home(window: &WebviewWindow, inner: &Inner) -> (i32, i32) {
     match inner.cfg.crab_pos {
         Some(p) => {
             let env = env_for(window, p);
-            snap(&env, p.0, p.1, env.px(CRAB_LOGICAL))
+            snap(&env, p.0, p.1, inner.crab_px(&env))
         }
         None => {
             // Perch on the taskbar of the monitor the crab is on now, else the primary.
             let env = env_for(window, inner.home);
-            perch(&env, env.px(CRAB_LOGICAL))
+            perch(&env, inner.crab_px(&env))
         }
     }
 }
@@ -128,13 +125,14 @@ fn resolve_home(window: &WebviewWindow, inner: &Inner) -> (i32, i32) {
 /// Work out the window's shape and the UI layout for the current state.
 fn compute(env: &Env, inner: &Inner) -> (geometry::Placement, LayoutDto) {
     let card_max = (env.px(CARD_LOGICAL.0), env.px(CARD_LOGICAL.1));
-    let p = place(env, inner.home, env.px(CRAB_LOGICAL), card_max, inner.card.map(|h| env.px(h)));
+    let p = place(env, inner.home, inner.crab_px(env), card_max, inner.card.map(|h| env.px(h)));
     let layout = LayoutDto {
         expanded: inner.card.is_some(),
         grow_up: p.grow_up,
         grow_left: p.grow_left,
         crab_x: p.crab.0 as f64 / env.scale,
         crab_y: p.crab.1 as f64 / env.scale,
+        crab_size: inner.cfg.crab_size.px(),
         card_max_h: p.card_max_h as f64 / env.scale,
     };
     (p, layout)
@@ -165,8 +163,49 @@ fn ui_ready(state: St) {
 }
 
 #[tauri::command]
-fn get_settings(state: St) -> SettingsDto {
-    state.inner.lock().unwrap().settings()
+fn get_settings(app: AppHandle) -> SettingsDto {
+    settings(&app)
+}
+
+/// Flip one switch on the settings screen.
+#[tauri::command]
+fn set_setting(app: AppHandle, name: String, value: Value) -> Result<(), String> {
+    change_setting(&app, &name, value)
+}
+
+#[tauri::command]
+fn set_start_with_windows(app: AppHandle, on: bool) -> Result<(), String> {
+    let auto = app.autolaunch();
+    let res = if on { auto.enable() } else { auto.disable() };
+    emit_settings(&app);
+    res.map_err(|e| format!("Windows wouldn't change that: {e}"))
+}
+
+#[tauri::command]
+fn reset_crab(app: AppHandle) {
+    reset_position(&app);
+}
+
+#[tauri::command]
+fn import_mascot(app: AppHandle) {
+    mascots::pick_and_import(app);
+}
+
+#[tauri::command]
+fn open_mascots_folder(state: St) {
+    let _ = std::fs::create_dir_all(&state.mascots_dir);
+    let _ = tauri_plugin_opener::open_path(&state.mascots_dir, None::<&str>);
+}
+
+#[tauri::command]
+fn open_website() {
+    let _ = tauri_plugin_opener::open_url(env!("CARGO_PKG_REPOSITORY"), None::<&str>);
+}
+
+/// The notification sound from the user's own Windows sound scheme.
+#[tauri::command]
+fn play_sound() {
+    platform::play_sound();
 }
 
 #[tauri::command]
@@ -191,7 +230,7 @@ fn drag_end(window: WebviewWindow, state: St) -> LayoutDto {
     if inner.held.take().is_some() {
         let at = inner.mover.rounded();
         let env = env_for(&window, at);
-        inner.home = snap(&env, at.0, at.1, env.px(CRAB_LOGICAL));
+        inner.home = snap(&env, at.0, at.1, inner.crab_px(&env));
         inner.cfg.crab_pos = Some(inner.home);
         inner.cfg.save(&state.config_path);
         inner.wake();
@@ -248,7 +287,7 @@ fn unqueue_task(app: AppHandle, session: String, index: usize, task: String) -> 
     ok
 }
 
-/// Bring the Claude desktop app forward, so the user can paste the message Scuttle just copied.
+/// Bring the Claude desktop app forward, so the user can answer it.
 #[tauri::command]
 fn open_claude_app() {
     desktop::bring_forward();
@@ -289,11 +328,12 @@ pub fn set_claude_connected(app: &AppHandle, on: bool) -> Result<connect::Report
     }
     app.state::<live::Live>().inner.lock().unwrap().connected = on;
     live::emit(app);
+    emit_settings(app);
     tray::refresh(app);
     Ok(report)
 }
 
-// ───────────────────────────── Things the tray menu triggers ─────────────────────────────
+// ───────────────────────────── Settings ─────────────────────────────
 
 pub fn reset_position(app: &AppHandle) {
     let window = main_window(app);
@@ -310,10 +350,63 @@ pub fn reset_position(app: &AppHandle) {
     let _ = window.emit("layout", layout);
 }
 
-pub fn emit_settings(app: &AppHandle) {
+fn settings(app: &AppHandle) -> SettingsDto {
     let state = app.state::<AppState>();
-    let settings = state.inner.lock().unwrap().settings();
-    let _ = app.emit("settings", settings);
+    let cfg = state.inner.lock().unwrap().cfg.clone();
+    SettingsDto {
+        cfg,
+        start_with_windows: app.autolaunch().is_enabled().unwrap_or(false),
+        mascots: mascots::list(&state.mascots_dir),
+        version: app.package_info().version.to_string(),
+    }
+}
+
+pub fn emit_settings(app: &AppHandle) {
+    let _ = app.emit("settings", settings(app));
+}
+
+pub fn change_setting(app: &AppHandle, name: &str, value: Value) -> Result<(), String> {
+    let window = main_window(app);
+    let state = app.state::<AppState>();
+    let layout = {
+        let mut inner = state.inner.lock().unwrap();
+        let before = inner.cfg.clone();
+        inner.cfg.set(name, value)?;
+        if inner.cfg.crab_size != before.crab_size {
+            // Grow or shrink on the spot: same feet, same middle.
+            if let Some((x, y)) = inner.cfg.crab_pos {
+                let env = env_for(&window, (x, y));
+                let grown = env.px(inner.cfg.crab_size.px()) - env.px(before.crab_size.px());
+                inner.cfg.crab_pos = Some((x - grown / 2, y - grown));
+            }
+            inner.home = resolve_home(&window, &inner);
+            let home = inner.home;
+            inner.mover.carry_to(home.0 as f64, home.1 as f64);
+        }
+        inner.cfg.save(&state.config_path);
+        inner.wake();
+        layout_now(&window, &inner)
+    };
+    let _ = window.emit("layout", layout);
+    if name == "activeMascot" {
+        let _ = app.emit("mascot-changed", ());
+    }
+    emit_settings(app);
+    Ok(())
+}
+
+/// Bring the crab out if he's hidden, and open the card (on the settings, or as it was).
+pub fn open_card(app: &AppHandle, to_settings: bool) {
+    {
+        let state = app.state::<AppState>();
+        let mut inner = state.inner.lock().unwrap();
+        inner.hidden_by_user = false;
+        inner.wake();
+    }
+    let _ = app.emit("open-card", to_settings);
+    // With the keyboard on it, the card closes when you click somewhere else.
+    let _ = main_window(app).set_focus();
+    tray::refresh(app);
 }
 
 /// Flip the tray's Hide / Show crab.
@@ -327,28 +420,17 @@ pub fn toggle_visible(app: &AppHandle) {
 /// Twice a second: follow taskbar/resolution changes, stay on top, dodge fullscreen apps.
 fn watchdog(app: AppHandle) {
     let mut fullscreen_before = false;
-    for tick in 0u32.. {
+    loop {
         std::thread::sleep(Duration::from_millis(500));
         let window = main_window(&app);
         let state = app.state::<AppState>();
 
-        // Notice packs dropped into the mascots folder by hand
-        if tick % 4 == 0 {
-            let list = mascots::list(&state.mascots_dir);
-            let list_changed = {
-                let mut inner = state.inner.lock().unwrap();
-                let changed = list != inner.mascot_list;
-                inner.mascot_list = list;
-                changed
-            };
-            if list_changed {
-                tray::refresh(&app);
-            }
-        }
-
         // Ask Windows without holding the lock: it can take a moment.
-        let at = state.inner.lock().unwrap().home;
-        let fullscreen = platform::fullscreen_app_on(at.0 + 16, at.1 + 16);
+        let (at, dodge) = {
+            let inner = state.inner.lock().unwrap();
+            (inner.home, inner.cfg.hide_in_fullscreen)
+        };
+        let fullscreen = dodge && platform::fullscreen_app_on(at.0 + 16, at.1 + 16);
 
         let (layout, visible) = {
             let mut inner = state.inner.lock().unwrap();
@@ -390,8 +472,8 @@ struct GazeDto {
 }
 
 /// Which way the mouse is from the crab's face, or straight ahead when it's far away.
-fn gaze_at(crab: (i32, i32), cursor: (i32, i32), scale: f64) -> GazeDto {
-    let half = CRAB_LOGICAL / 2.0;
+fn gaze_at(crab: (i32, i32), size: f64, cursor: (i32, i32), scale: f64) -> GazeDto {
+    let half = size / 2.0;
     let dx = (cursor.0 - crab.0) as f64 / scale - half;
     let dy = (cursor.1 - crab.1) as f64 / scale - half;
     if dx.hypot(dy) > GAZE_RANGE {
@@ -439,7 +521,7 @@ fn motion(app: AppHandle) {
                 if inner.card.is_some() && landed {
                     "still"
                 } else {
-                    match inner.mover.step(inner.home, inner.walking, room, env.scale, dt) {
+                    match inner.mover.step(inner.home, inner.walking && inner.cfg.wander, room, env.scale, dt) {
                         Mode::Still => "still",
                         Mode::Walk => "walk",
                         Mode::Fall => "fall",
@@ -454,7 +536,7 @@ fn motion(app: AppHandle) {
                 Rect::new(at.0 - p.crab.0, at.1 - p.crab.1, p.size.0, p.size.1),
                 p.region,
                 WalkDto { mode, facing_left },
-                cursor.map(|c| gaze_at(at, c, env.scale)).unwrap_or_default(),
+                cursor.map(|c| gaze_at(at, inner.cfg.crab_size.px(), c, env.scale)).unwrap_or_default(),
                 inner.ui_ready && !inner.hidden_by_user && !inner.hidden_for_fullscreen,
             )
         };
@@ -508,6 +590,8 @@ fn motion(app: AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Two crabs would fight over Claude Code's hooks. A second launch opens the first one's card.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| open_card(app, false)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
@@ -529,7 +613,6 @@ pub fn run() {
                 held: None,
                 alert: false,
                 walking: false,
-                mascot_list: Vec::new(),
                 hidden_by_user: false,
                 hidden_for_fullscreen: false,
                 ui_ready: false,
@@ -567,6 +650,13 @@ pub fn run() {
             get_layout,
             ui_ready,
             get_settings,
+            set_setting,
+            set_start_with_windows,
+            reset_crab,
+            import_mascot,
+            open_mascots_folder,
+            open_website,
+            play_sound,
             set_expanded,
             drag_begin,
             drag_end,

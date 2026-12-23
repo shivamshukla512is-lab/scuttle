@@ -7,6 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react()],
+  // WebView2 keeps itself up to date. Older targets rewrite light-dark() in a way that breaks our colours.
+  build: { target: "chrome125" },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

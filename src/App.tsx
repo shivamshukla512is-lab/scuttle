@@ -2,9 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Mascot, BOX } from "./mascot/Mascot";
+import { Mascot } from "./mascot/Mascot";
 import { WAKING } from "./mascot/crabMoves";
 import { HudCard } from "./components/HudCard";
+import { SettingsCard, type Editable } from "./components/SettingsCard";
 import type { Layout, LiveDto, LiveSession, MascotPack, MascotState, PendingApproval, Settings, Walk, Gaze } from "./types";
 
 /** Matches CARD_LOGICAL in lib.rs. */
@@ -35,7 +36,7 @@ const PREVIEW_SESSIONS = [
       detail: "git add -A && git commit -m \"Add the quiz page\"\nnpm run build -- --mode production --base /homework-helper/\nrm -rf old-build",
     }],
   }),
-  previewSession("Crab story with 12 legs", { app: true, state: "waiting", queued: ["Now make the crab a pirate"] }),
+  previewSession("Crab story with 12 legs", { app: true, state: "waiting" }),
   previewSession("robot-arm", { state: "idle", said: "The gripper now closes at half speed, and all 12 tests pass." }),
 ];
 const PREVIEW_LIVE: LiveDto = {
@@ -54,12 +55,17 @@ const PREVIEW_LIVE: LiveDto = {
 /** Used until Rust answers, and in the browser preview so the card can be designed without it. */
 const INITIAL: Layout = {
   expanded: false, growUp: true, growLeft: true,
-  crabX: 14 + CARD_W - BOX, crabY: IN_TAURI ? 0 : 640, cardMaxH: 620,
+  crabX: 14 + CARD_W - 64, crabY: IN_TAURI ? 0 : 700, crabSize: 64, cardMaxH: 680,
+};
+const INITIAL_SETTINGS: Settings = {
+  autoPeek: true, activeMascot: "crab", debug: !IN_TAURI, approvals: true, followApp: true,
+  crabSize: "small", wander: true, theme: "auto", sound: "off", limitWarnings: true, hideInFullscreen: true,
+  claudeConnected: true, startWithWindows: false, mascots: [{ id: "crab", name: "Scuttle the crab" }], version: IN_TAURI ? "" : "dev",
 };
 
 export default function App() {
   const [layout, setLayout] = useState<Layout>(INITIAL);
-  const [settings, setSettings] = useState<Settings>({ autoPeek: true, activeMascot: "crab", debug: true, approvals: true });
+  const [settings, setSettings] = useState<Settings>(INITIAL_SETTINGS);
   const [pack, setPack] = useState<MascotPack | null>(null);
   const [live, setLive] = useState<LiveDto | null>(IN_TAURI ? null : PREVIEW_LIVE);
   /** Debug buttons override the live state until "live" is clicked. */
@@ -76,6 +82,8 @@ export default function App() {
   /** Ducked out of sight. Starts that way, so the crab climbs up when Scuttle opens. */
   const [away, setAway] = useState(IN_TAURI);
   const [wantOpen, setWantOpen] = useState(!IN_TAURI);
+  const [inSettings, setInSettings] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
 
   const cardRef = useRef<HTMLDivElement>(null);
   const lastBlurClose = useRef(0);
@@ -104,6 +112,11 @@ export default function App() {
         // A tray click first blurs the window (closing the card); don't immediately reopen it.
         if (Date.now() - lastBlurClose.current < 300) return;
         setWantOpen((o) => !o);
+      }),
+      listen<boolean>("open-card", (e) => {
+        peeked.current = false;
+        setInSettings(e.payload);
+        setWantOpen(true);
       }),
       getCurrentWindow().onFocusChanged(({ payload: focused }) => {
         if (!focused) {
@@ -136,6 +149,21 @@ export default function App() {
   const answerable = asks.filter((p) => p.approvalId).map((p) => p.approvalId).join();
 
   useEffect(() => {
+    if (wantOpen) return;
+    setInSettings(false);
+    setProblem(null);
+  }, [wantOpen]);
+
+  // Someone's waiting on an answer, and that only stays up for so long: leave the settings.
+  useEffect(() => {
+    if (answerable) setInSettings(false);
+  }, [answerable]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = settings.theme;
+  }, [settings.theme]);
+
+  useEffect(() => {
     if (!wantOpen) setShownId(null);
     else if (sessionId && shownId !== sessionId) setShownId(sessionId);
   }, [wantOpen, sessionId, shownId]);
@@ -156,6 +184,13 @@ export default function App() {
     const t = window.setTimeout(() => invoke("set_activity", { walking, alert }), wait);
     return () => window.clearTimeout(t);
   }, [state]);
+
+  // Only for the real thing, never for a previewed mood.
+  const finished = liveState === "done" && settings.sound === "done";
+  const needed = liveState === "waiting" && settings.sound !== "off";
+  useEffect(() => {
+    if (IN_TAURI && (finished || needed)) invoke("play_sound");
+  }, [finished, needed, answerable]);
 
   // A previewed "done" celebrates for a few seconds, then hands back to live.
   useEffect(() => {
@@ -184,21 +219,6 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [state]);
 
-  // A chat in the desktop app finished and you have a next message ready: show it.
-  const chat = sessions.find((s) => s.app);
-  const chatDone = chat?.state === "done" && chat.queued.length > 0;
-  useEffect(() => {
-    if (!IN_TAURI || !chatDone || !settings.autoPeek) return;
-    setWantOpen((open) => {
-      if (open) return true;
-      setShownId(chat!.id);
-      window.setTimeout(() => {
-        if (!document.hasFocus() && stateRef.current !== "waiting") setWantOpen(false);
-      }, WARNING_MS);
-      return true;
-    });
-  }, [chatDone, settings.autoPeek]);
-
   // Peek once per limit window when it's about to run out.
   const warned = useRef({ fiveHour: 0, sevenDay: 0 });
   const stateRef = useRef(state);
@@ -206,7 +226,7 @@ export default function App() {
   const fiveHourWarn = !!live?.fiveHourForecast?.warn;
   const sevenDayWarn = !!live?.sevenDayForecast?.warn;
   useEffect(() => {
-    if (!IN_TAURI || !settings.autoPeek) return;
+    if (!IN_TAURI || !settings.limitWarnings) return;
     const isNew = (key: "fiveHour" | "sevenDay", warn: boolean, resets: number | null | undefined) => {
       // Reset times can wobble a little between reports; a new window is hours later.
       if (!warn || !resets || Math.abs(resets - warned.current[key]) < 1800) return false;
@@ -224,7 +244,7 @@ export default function App() {
       }
       return true;
     });
-  }, [fiveHourWarn, sevenDayWarn, live?.usage?.fiveHourResets, live?.usage?.sevenDayResets, settings.autoPeek]);
+  }, [fiveHourWarn, sevenDayWarn, live?.usage?.fiveHourResets, live?.usage?.sevenDayResets, settings.limitWarnings]);
 
   // ── Open/close the card: measure it, then tell Rust how much of the window it needs ──
   useLayoutEffect(() => {
@@ -239,7 +259,7 @@ export default function App() {
     const ro = new ResizeObserver(sync);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [wantOpen, !!ask, settings.debug, !!live?.session, !!live?.usage, live?.connected]);
+  }, [wantOpen, inSettings, !!ask, settings.debug, !!live?.session, !!live?.usage, live?.connected]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setWantOpen(false);
@@ -310,39 +330,70 @@ export default function App() {
     if (IN_TAURI) invoke("open_claude_app");
   };
 
-  /** Regular chats can't be handed a message, so put it on the clipboard and open the app. */
-  const onCopy = async (index: number, task: string) => {
-    await navigator.clipboard.writeText(task);
-    onUnqueue(index, task);
-    openApp();
-  };
-
-  const onConnect = async () => {
+  /** Show the change right away, then let Rust save it. If it can't, say so and go back. */
+  const change = async (patch: Partial<Settings>, command: string, args?: Record<string, unknown>) => {
+    const before = settings;
+    setSettings((s) => ({ ...s, ...patch }));
+    setProblem(null);
     if (!IN_TAURI) return;
     try {
-      await invoke("connect_claude");
+      await invoke(command, args);
     } catch (e) {
-      window.alert(`Couldn't connect to Claude Code:\n${e}`);
+      setSettings(before);
+      setProblem(`${e}`);
     }
   };
+  const onSet = <K extends keyof Editable>(name: K, value: Editable[K]) => {
+    change({ [name]: value }, "set_setting", { name, value });
+  };
+  const onConnect = (on: boolean) => change({ claudeConnected: on }, on ? "connect_claude" : "disconnect_claude");
+  const run = (command: string) => () => {
+    if (IN_TAURI) invoke(command);
+  };
 
-  const showCard = wantOpen && layout.expanded;
+  const box = layout.crabSize;
+  const cardStyle: React.CSSProperties = {
+    left: layout.growLeft ? layout.crabX + box - CARD_W : layout.crabX,
+    ...(layout.growUp
+      ? { bottom: `calc(100% - ${layout.crabY - CARD_GAP}px)` }
+      : { top: layout.crabY + box + CARD_GAP }),
+    width: CARD_W,
+    maxHeight: layout.cardMaxH,
+    visibility: wantOpen && layout.expanded ? "visible" : "hidden",
+  };
 
   return (
     <div className={`root${away ? " away" : ""}`}>
       <div
         className="crab-hit"
-        style={{ left: layout.crabX, top: layout.crabY, width: BOX, height: BOX }}
+        style={{ left: layout.crabX, top: layout.crabY, width: box, height: box }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={() => endPress(false)}
         onLostPointerCapture={() => endPress(true)}
         title="Scuttle: click for details, drag to move"
       >
-        <Mascot pack={pack} state={state} walk={walk} gaze={gaze} />
+        <Mascot box={box} pack={pack} state={state} walk={walk} gaze={gaze} away={away} />
       </div>
 
-      {wantOpen && (
+      {wantOpen && inSettings && (
+        <SettingsCard
+          ref={cardRef}
+          settings={settings}
+          error={problem}
+          growUp={layout.growUp}
+          style={cardStyle}
+          onSet={onSet}
+          onStartWithWindows={(on) => change({ startWithWindows: on }, "set_start_with_windows", { on })}
+          onConnect={onConnect}
+          onImport={run("import_mascot")}
+          onOpenFolder={run("open_mascots_folder")}
+          onResetCrab={run("reset_crab")}
+          onWebsite={run("open_website")}
+          onBack={() => setInSettings(false)}
+        />
+      )}
+      {wantOpen && !inSettings && (
         <HudCard
           ref={cardRef}
           state={state}
@@ -354,22 +405,15 @@ export default function App() {
           waiting={fakeApproval ? 1 : asks.length}
           debug={settings.debug}
           growUp={layout.growUp}
-          style={{
-            left: layout.growLeft ? layout.crabX + BOX - CARD_W : layout.crabX,
-            ...(layout.growUp
-              ? { bottom: `calc(100% - ${layout.crabY - CARD_GAP}px)` }
-              : { top: layout.crabY + BOX + CARD_GAP }),
-            width: CARD_W,
-            maxHeight: layout.cardMaxH,
-            visibility: showCard ? "visible" : "hidden",
-          }}
-          onConnect={onConnect}
+          style={cardStyle}
+          error={problem}
+          onConnect={() => onConnect(true)}
+          onSettings={() => setInSettings(true)}
           onDecide={onDecide}
           draft={drafts[sessionId] ?? ""}
           onDraft={(text) => setDraft(sessionId, text)}
           onQueue={onQueue}
           onUnqueue={onUnqueue}
-          onCopy={onCopy}
           onOpenApp={openApp}
           onDismissApproval={() => {
             if (fakeApproval) setFakeApproval(false);

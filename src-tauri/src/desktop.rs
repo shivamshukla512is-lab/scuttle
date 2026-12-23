@@ -543,7 +543,7 @@ mod tests {
         assert_eq!((s.project.as_str(), s.state.as_str(), s.updated_ms), ("the Claude app", "thinking", 2000));
         assert!(apply(&live, "thinking", Some("Crab story"), 3000));
         assert_eq!(live.dto().session.unwrap().project, "Crab story");
-        assert!(live::queue_task(&live, APP_SESSION, "now make it rhyme"));
+        assert!(!live::queue_task(&live, APP_SESSION, "now make it rhyme"), "there is no way to send it");
         assert!(forget(&live));
         assert!(live.dto().session.is_none());
     }

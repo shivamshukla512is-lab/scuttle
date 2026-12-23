@@ -1,6 +1,6 @@
 [package]
 name = "scuttle"
-version = "0.1.0"
+version = "0.2.0"
 description = "A tiny pixel crab on your Windows taskbar that shows what Claude Code is doing (unofficial)"
 authors = ["shivamshukla512is-lab"]
 repository = "https://github.com/shivamshukla512is-lab/scuttle"
@@ -29,12 +29,14 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 tiny_http = "0.12"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
   "Win32_System_Com",
   "Win32_System_Ole",
   "Win32_System_Threading",

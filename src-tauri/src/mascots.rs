@@ -24,6 +24,8 @@
 //! }
 //! ```
 
+use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -284,6 +286,30 @@ fn slug(name: &str) -> String {
         .collect::<Vec<_>>()
         .join("-");
     if s.is_empty() || s == BUILTIN_ID { "mascot".into() } else { s }
+}
+
+/// Ask for a .zip, install it and switch to it.
+pub fn pick_and_import(app: AppHandle) {
+    std::thread::spawn(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Import a character")
+            .add_filter("Mascot pack (.zip)", &["zip"])
+            .blocking_pick_file();
+        let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
+            return;
+        };
+        let dir = app.state::<crate::AppState>().mascots_dir.clone();
+        let done = import_zip(&dir, &path).and_then(|id| crate::change_setting(&app, "activeMascot", id.into()));
+        if let Err(e) = done {
+            app.dialog()
+                .message(format!("Couldn't import that one:\n{e}"))
+                .title("Scuttle")
+                .kind(MessageDialogKind::Error)
+                .show(|_| {});
+        }
+    });
 }
 
 /// Extract a .zip into the mascots folder, validate it, and return the new pack's id.
