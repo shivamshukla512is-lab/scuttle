@@ -63,6 +63,8 @@ pub struct Config {
     pub crab_size: CrabSize,
     /// Stroll along the taskbar while Claude works. Off: he works where he stands.
     pub wander: bool,
+    /// Let go of him mid-swing and he flies. Off: he always stays where he's put.
+    pub throwing: bool,
     pub theme: Theme,
     pub sound: Sound,
     /// Open the card when a usage limit is about to run out.
@@ -73,8 +75,8 @@ pub struct Config {
 
 /// What the settings screen may change with `set_setting`. The rest has side effects of its own.
 const EDITABLE: &[&str] = &[
-    "autoPeek", "activeMascot", "debug", "approvals", "followApp", "crabSize", "wander", "theme",
-    "sound", "limitWarnings", "hideInFullscreen",
+    "autoPeek", "activeMascot", "debug", "approvals", "followApp", "crabSize", "wander", "throwing",
+    "theme", "sound", "limitWarnings", "hideInFullscreen",
 ];
 
 impl Default for Config {
@@ -89,6 +91,7 @@ impl Default for Config {
             follow_app: true,
             crab_size: CrabSize::Small,
             wander: true,
+            throwing: true,
             theme: Theme::Auto,
             sound: Sound::Off,
             limit_warnings: true,
@@ -136,7 +139,7 @@ mod tests {
         let cfg: Config = serde_json::from_str(r#"{"crabPos":[10,20],"autoPeek":false,"claudeConnected":true}"#).unwrap();
         assert_eq!(cfg.crab_pos, Some((10, 20)));
         assert!(!cfg.auto_peek && cfg.claude_connected);
-        assert!(cfg.wander && cfg.limit_warnings && cfg.hide_in_fullscreen);
+        assert!(cfg.wander && cfg.throwing && cfg.limit_warnings && cfg.hide_in_fullscreen);
         assert_eq!((cfg.crab_size, cfg.sound), (CrabSize::Small, Sound::Off));
     }
 

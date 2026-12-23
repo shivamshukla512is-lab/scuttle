@@ -75,6 +75,10 @@ export interface Pose {
   left: Claw;
   right: Claw;
   legs: Legs;
+  /** Quarter turns clockwise, for tumbling through the air. Anything else would blur his pixels. */
+  turn: number;
+  /** Squashed flat against the left (-1) or right (1) side of the box. */
+  splat: -1 | 0 | 1;
   /** Step in the leg cycle. */
   step: number;
   bed: Bed | null;
@@ -93,6 +97,8 @@ export const REST: Pose = {
   left: { x: 0, y: 0, open: false },
   right: { x: 0, y: 0, open: false },
   legs: "stand",
+  turn: 0,
+  splat: 0,
   step: 0,
   bed: null,
   prop: null,
@@ -109,6 +115,21 @@ const BODY = [
   ".osssssssssdddo.",
   "..ooddddddddoo..",
   "....oooooooo....",
+];
+
+/** The same shell with the wind knocked out of it. */
+const BODY_FLAT = [
+  "...oooooo...",
+  "..ohhsssso..",
+  ".ohssssssso.",
+  "ohhsssssssso",
+  "ohssssssssso",
+  "osssssssssso",
+  "osssssssssso",
+  "ossssssssddo",
+  ".ossssssddo.",
+  "..odddddoo..",
+  "...oooooo...",
 ];
 
 const CLAW_SHUT = [".oooo.", "ohsoso", "ohsoso", "osssdo", ".osdo.", "..oo.."];
@@ -308,6 +329,31 @@ function drawArm(plot: Plot, claw: Claw, top: number, left: boolean) {
   }
 }
 
+/** Turn a square of the crab's own drawing about his middle, and centre him in the box. */
+function turned(plot: Plot, turn: number): Plot {
+  const [cx, cy, mid] = [(ART_W - 1) / 2, 17.5, (ART_H - 1) / 2];
+  const [cos, sin] = [[1, 0], [0, 1], [-1, 0], [0, -1]][((turn % 4) + 4) % 4];
+  return (x, y, c) => plot(mid + (x - cx) * cos - (y - cy) * sin, mid + (x - cx) * sin + (y - cy) * cos, c);
+}
+
+/** Splatted on the right side of the box. `right` is the first column past it. */
+function drawSplat(plot: Plot, pose: Pose, right: number) {
+  const x = right - 12;
+  // Legs and the far claw are still catching up.
+  [15, 18, 21].forEach((y, i) => {
+    const kick = (pose.step + i) % 2;
+    stamp(plot, ["oddd"], x - 3, y + kick);
+  });
+  stamp(plot, BODY_FLAT, x, 13);
+  drawEye(plot, pose, x, 9);
+  drawEye(plot, pose, x + 6, 9);
+  stamp(plot, ["rr"], x + 1, 18);
+  stamp(plot, ["rr"], x + 9, 18);
+  stamp(plot, MOUTHS[pose.mouth], x + 4, 18);
+  stamp(plot, CLAW_OPEN, right - 6, 3, true);
+  stamp(plot, CLAW_OPEN, x - 6, 8);
+}
+
 /** Draw a pose. `cell` is how many real screen pixels one art pixel covers. */
 export function drawCrab(ctx: CanvasRenderingContext2D, pose: Pose, cell: number) {
   const { width, height } = ctx.canvas;
@@ -319,7 +365,17 @@ export function drawCrab(ctx: CanvasRenderingContext2D, pose: Pose, cell: number
     ctx.fillStyle = c;
     ctx.fillRect(ox + Math.round(x * cell), oy + Math.round(y * cell), cell, cell);
   };
-  const crab: Plot = (x, y, c) => rect(x + pose.x, y + pose.y, c);
+  const upright: Plot = (x, y, c) => rect(x + pose.x, y + pose.y, c);
+  const crab = pose.turn % 4 ? turned(upright, pose.turn) : upright;
+
+  if (pose.splat) {
+    // All the way to the box's edge, which is the edge of the screen.
+    const right = ART_W + Math.floor(ox / cell);
+    const flip = pose.splat < 0;
+    drawSplat((x, y, c) => rect(flip ? ART_W - 1 - x : x, y, c), pose, right);
+    for (const e of pose.effects) stamp(rect, EFFECTS[e.art], e.x, e.y);
+    return;
+  }
 
   const bed = pose.bed;
   // Bedding slides up from behind the taskbar's edge, and back down again.

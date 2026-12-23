@@ -324,6 +324,8 @@ export interface Scene {
   /** Seconds since this mood began. */
   t: number;
   walk: Walk;
+  /** Seconds he's been moving this way. */
+  moved: number;
   gaze: Gaze;
   /** The idle act being performed, if any, and how far through it is (0 to 1). */
   act: { name: string; p: number } | null;
@@ -338,6 +340,36 @@ export interface Scene {
 /** The pose for this instant. Being carried beats walking, which beats the mood. */
 export function poseFor(s: Scene): Pose {
   const { state, t, walk, gaze } = s;
+  if (walk.mode === "thrown") {
+    return {
+      ...REST,
+      legs: "dangle",
+      step: every(t, 0.08),
+      turn: (walk.facingLeft ? -1 : 1) * every(s.moved, 0.09),
+      eyes: "wide",
+      mouth: "grin",
+      left: claw(0, -4, true),
+      right: claw(0, -4, true),
+    };
+  }
+  if (walk.mode === "hit") {
+    const away = walk.facingLeft ? 1 : -1;
+    const from = walk.facingLeft ? 5 : 20;
+    const fly = Math.min(1, s.moved / 0.3);
+    return {
+      ...REST,
+      splat: walk.facingLeft ? -1 : 1,
+      step: every(t, 0.07),
+      eyes: "dizzy",
+      mouth: "oh",
+      // Knocked loose by the bump.
+      effects: [
+        { art: "star", x: from + away * (12 + 6 * fly) - 1, y: 4 - 4 * fly },
+        { art: "twinkle", x: from + away * (15 + 5 * fly), y: 10 - 3 * fly },
+        { art: "star", x: from + away * (14 + 5 * fly) - 1, y: 21 + 2 * fly },
+      ],
+    };
+  }
   if (walk.mode === "carried" || walk.mode === "fall") {
     return {
       ...REST,
@@ -349,7 +381,7 @@ export function poseFor(s: Scene): Pose {
       right: claw(1, -8 - Math.sin(t * 18) * 0.7, true),
     };
   }
-  if (s.landed < 0.4) {
+  if (s.landed < (walk.mode === "skid" ? 0.12 : 0.4)) {
     // Lands with a squash and kicks up a little dust.
     const p = s.landed / 0.4;
     return {
@@ -364,6 +396,22 @@ export function poseFor(s: Scene): Pose {
       ],
     };
   }
+  if (walk.mode === "skid") {
+    // Heels dug in, leaning back, dust flying up in front.
+    const ahead = walk.facingLeft ? -1 : 1;
+    const p = (t % 0.2) / 0.2;
+    return {
+      ...REST,
+      x: -ahead,
+      squat: 1.5,
+      look: { x: ahead, y: 0 },
+      mouth: "wobble",
+      left: claw(0, -5, true),
+      right: claw(0, -5, true),
+      effects: [{ art: p < 0.5 ? "dustBig" : "dust", x: (walk.facingLeft ? 0 : 23) + ahead * p, y: 24 - 3 * p }],
+    };
+  }
+  if (walk.mode === "dazed") return { ...REST, ...MOODS.error(s.moved), prop: null };
   if (s.woke < WAKING && walk.mode === "still" && state !== "sleeping") return wakingUp(s.woke);
   if (walk.mode === "walk") {
     const step = every(t, 0.09);

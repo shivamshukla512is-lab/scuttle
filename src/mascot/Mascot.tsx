@@ -78,6 +78,8 @@ function CrabCanvas({ box, state, walk, gaze, away }: Omit<Props, "pack">) {
     let asleepAt = -10;
     const smoother = new Smoother();
     let wasInAir = false;
+    let mode = now.current.walk.mode;
+    let modeSince = moodSince;
     let act: { name: string; since: number } | null = null;
     let actDue = moodSince + 2;
 
@@ -90,7 +92,11 @@ function CrabCanvas({ box, state, walk, gaze, away }: Omit<Props, "pack">) {
         act = null;
       }
       if (state === "sleeping") asleepAt = t;
-      const inAir = walk.mode === "carried" || walk.mode === "fall";
+      const inAir = ["carried", "fall", "thrown", "hit"].includes(walk.mode);
+      if (walk.mode !== mode) {
+        mode = walk.mode;
+        modeSince = t;
+      }
       if (wasInAir && !inAir) landedAt = t;
       wasInAir = inAir;
 
@@ -105,6 +111,7 @@ function CrabCanvas({ box, state, walk, gaze, away }: Omit<Props, "pack">) {
         state,
         t: STILL.matches && walk.mode === "still" ? 5 : t - moodSince,
         walk,
+        moved: STILL.matches ? 0 : t - modeSince,
         gaze,
         act: act && { name: act.name, p: (t - act.since) / ACTS[act.name].seconds },
         petted: pettedAt.current == null ? null : t - pettedAt.current,
@@ -201,9 +208,10 @@ function PackMascot({ box, pack, state, walk }: PackProps) {
   const moving = walk.mode === "walk";
   // Auto-flip: art faces `pack.facing`; mirror it when walking the other way.
   const flip = pack.autoFlip && moving && (walk.facingLeft ? pack.facing === "right" : pack.facing === "left");
+  const flight = walk.mode === "thrown" || walk.mode === "hit" ? ` ${walk.mode} ${walk.facingLeft ? "leftward" : "rightward"}` : "";
   return (
     <>
-      <div className={`mascot-motion state-${state}${moving ? " moving" : ""}`}>
+      <div className={`mascot-motion state-${state}${moving ? " moving" : ""}${flight}`}>
         <div className="mascot-art" style={{ transform: flip ? "scaleX(-1)" : undefined }}>
           <PackSprite box={box} pack={pack} state={state} walk={walk} />
         </div>

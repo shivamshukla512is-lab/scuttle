@@ -32,6 +32,7 @@ export interface Settings {
   followApp: boolean;
   crabSize: "small" | "medium" | "large";
   wander: boolean;
+  throwing: boolean;
   theme: "auto" | "light" | "dark";
   sound: "off" | "waiting" | "done";
   limitWarnings: boolean;
@@ -66,7 +67,8 @@ export interface MascotPack {
 
 /** How the crab is moving across the screen (from Rust's motion.rs). */
 export interface Walk {
-  mode: "still" | "walk" | "carried" | "fall";
+  mode: "still" | "walk" | "carried" | "fall" | "thrown" | "hit" | "skid" | "dazed";
+  /** For "hit", which side of the screen he hit. */
   facingLeft: boolean;
 }
 

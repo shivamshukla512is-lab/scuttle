@@ -13,7 +13,7 @@ mod usage;
 
 use config::Config;
 use geometry::{place, perch, snap, Env, Rect};
-use motion::{Mode, Mover};
+use motion::{Mode, Mover, Room};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -26,7 +26,7 @@ use tauri_plugin_autostart::ManagerExt;
 pub use live::statusline_main;
 
 /// Card width and its tallest height, in logical pixels. The width matches CARD_W in App.tsx.
-const CARD_LOGICAL: (f64, f64) = (360.0, 680.0);
+const CARD_LOGICAL: (f64, f64) = (360.0, 710.0);
 /// How long the crab takes to duck out of sight. Matches `.root.away` in styles.css.
 const DUCK: Duration = Duration::from_millis(260);
 /// The crab's eyes follow the mouse within this distance (logical px).
@@ -125,9 +125,11 @@ fn resolve_home(window: &WebviewWindow, inner: &Inner) -> (i32, i32) {
 /// Work out the window's shape and the UI layout for the current state.
 fn compute(env: &Env, inner: &Inner) -> (geometry::Placement, LayoutDto) {
     let card_max = (env.px(CARD_LOGICAL.0), env.px(CARD_LOGICAL.1));
-    let p = place(env, inner.home, inner.crab_px(env), card_max, inner.card.map(|h| env.px(h)));
+    // The card waits for a thrown crab to land.
+    let card = inner.card.filter(|_| !inner.mover.flying());
+    let p = place(env, inner.home, inner.crab_px(env), card_max, card.map(|h| env.px(h)));
     let layout = LayoutDto {
-        expanded: inner.card.is_some(),
+        expanded: card.is_some(),
         grow_up: p.grow_up,
         grow_left: p.grow_left,
         crab_x: p.crab.0 as f64 / env.scale,
@@ -224,13 +226,24 @@ fn drag_begin(state: St, grab_x: f64, grab_y: f64) {
     inner.wake();
 }
 
+/// `let_go`: the user released the crab, rather than something interrupting the drag.
 #[tauri::command]
-fn drag_end(window: WebviewWindow, state: St) -> LayoutDto {
+fn drag_end(window: WebviewWindow, state: St, let_go: bool) -> LayoutDto {
     let mut inner = state.inner.lock().unwrap();
     if inner.held.take().is_some() {
         let at = inner.mover.rounded();
         let env = env_for(&window, at);
-        inner.home = snap(&env, at.0, at.1, inner.crab_px(&env));
+        let crab = inner.crab_px(&env);
+        let room = Room {
+            left: env.work.x as f64,
+            right: (env.work.right() - crab) as f64,
+            top: env.work.y as f64,
+            floor: (env.work.bottom() - crab) as f64,
+        };
+        let throwing = let_go && inner.cfg.throwing;
+        let landing = if throwing { inner.mover.throw(room, env.scale) } else { None };
+        let (x, y) = landing.unwrap_or(at);
+        inner.home = snap(&env, x, y, crab);
         inner.cfg.crab_pos = Some(inner.home);
         inner.cfg.save(&state.config_path);
         inner.wake();
@@ -490,7 +503,9 @@ fn motion(app: AppHandle) {
     let state = app.state::<AppState>();
     state.inner.lock().unwrap().motion = Some(std::thread::current());
 
-    let mut last = Instant::now();
+    let started = Instant::now();
+    let mut last = started;
+    let mut flying = false;
     let mut bounds: Option<Rect> = None;
     let mut region: Vec<Rect> = Vec::new();
     let mut walk = WalkDto { mode: "still", facing_left: true };
@@ -506,18 +521,19 @@ fn motion(app: AppHandle) {
 
         // Decide everything under the lock, then act on the window without it: moving a window
         // waits for the UI thread, which may itself be waiting for this lock.
-        let (want_bounds, want_region, want_walk, want_gaze, want_shown) = {
+        let (want_bounds, want_region, want_walk, want_gaze, want_shown, landed) = {
             let mut guard = state.inner.lock().unwrap();
             let inner = &mut *guard;
             let mode = if let (Some(h), Some(c)) = (inner.held, cursor) {
                 let scale = platform::env_at(&window, c.0, c.1).scale;
-                inner.mover.carry_to(c.0 as f64 - h.0 * scale, c.1 as f64 - h.1 * scale);
+                let now = last.duration_since(started).as_secs_f64();
+                inner.mover.drag_to(c.0 as f64 - h.0 * scale, c.1 as f64 - h.1 * scale, now);
                 "carried"
             } else {
                 let env = env_for(&window, inner.home);
                 let room = (inner.home.0 - env.monitor.x) as f64;
                 // Stand still while the card is open, unless it still has to land.
-                let landed = inner.mover.rounded().1 == inner.home.1;
+                let landed = !inner.mover.flying() && inner.mover.rounded().1 == inner.home.1;
                 if inner.card.is_some() && landed {
                     "still"
                 } else {
@@ -525,19 +541,25 @@ fn motion(app: AppHandle) {
                         Mode::Still => "still",
                         Mode::Walk => "walk",
                         Mode::Fall => "fall",
+                        Mode::Thrown => "thrown",
+                        Mode::Hit => "hit",
+                        Mode::Skid => "skid",
+                        Mode::Dazed => "dazed",
                     }
                 }
             };
             let at = inner.mover.rounded();
             let env = env_for(&window, if inner.held.is_some() { at } else { inner.home });
-            let (p, _) = compute(&env, inner);
-            let facing_left = if mode == "walk" { inner.mover.heading_left() } else { walk.facing_left };
+            let (p, layout) = compute(&env, inner);
+            let was_flying = std::mem::replace(&mut flying, inner.mover.flying());
+            let facing_left = if matches!(mode, "walk" | "thrown" | "hit" | "skid") { inner.mover.heading_left() } else { walk.facing_left };
             (
                 Rect::new(at.0 - p.crab.0, at.1 - p.crab.1, p.size.0, p.size.1),
                 p.region,
                 WalkDto { mode, facing_left },
                 cursor.map(|c| gaze_at(at, inner.cfg.crab_size.px(), c, env.scale)).unwrap_or_default(),
                 inner.ui_ready && !inner.hidden_by_user && !inner.hidden_for_fullscreen,
+                (was_flying && !flying).then_some(layout),
             )
         };
 
@@ -548,6 +570,10 @@ fn motion(app: AppHandle) {
         if region != want_region {
             platform::set_region(&window, &want_region);
             region = want_region;
+        }
+        // A card that was asked for mid-flight can open now.
+        if let Some(layout) = landed {
+            let _ = window.emit("layout", layout);
         }
         if walk != want_walk {
             walk = want_walk;
