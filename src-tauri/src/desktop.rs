@@ -16,12 +16,16 @@ const POLL: Duration = Duration::from_millis(1200);
 /// While the app redraws, the button can be missing for a moment. Only believe it's gone after this
 /// many looks in a row.
 const LOOKS_TO_STOP: u32 = 2;
+/// How long to trust the last thing we saw once the app is minimized: about two minutes of looks.
+const LOOKS_MINIMIZED: u32 = 100;
 
 /// What one look at the app found.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Glance {
     /// The Claude app has a window.
     pub open: bool,
+    /// Every window is minimized. The app stops updating its buttons then, so there's nothing to read.
+    pub minimized: bool,
     /// A chat is being answered.
     pub replying: bool,
     /// Claude is asking permission for something: it offers both Allow and Deny.
@@ -67,11 +71,20 @@ pub struct Follower {
     busy: bool,
     page: String,
     misses: u32,
+    minimized: u32,
 }
 
 impl Follower {
     /// The state to show now, or `None` when there's nothing new to say.
     pub fn step(&mut self, g: &Glance) -> Option<&'static str> {
+        if g.minimized {
+            // Keep the last state for a while, then rest rather than claim Claude is still busy.
+            // `busy` stays set, so a reply that ended meanwhile is still noticed on restore.
+            self.minimized = self.minimized.saturating_add(1);
+            self.misses = 0;
+            return (self.busy && self.minimized == LOOKS_MINIMIZED).then_some("idle");
+        }
+        self.minimized = 0;
         let asking = g.question || (g.allow && g.deny);
         if asking || g.replying || g.threads {
             self.busy = true;
@@ -191,8 +204,10 @@ mod imp {
         }
 
         pub fn look(&self) -> Glance {
-            let windows = claude_windows();
-            let mut g = Glance { open: !windows.is_empty(), ..Glance::default() };
+            let mut windows = claude_windows();
+            let open = !windows.is_empty();
+            windows.retain(|w| unsafe { !IsIconic(*w).as_bool() });
+            let mut g = Glance { open, minimized: open && windows.is_empty(), ..Glance::default() };
             for w in windows {
                 // A window can close while we're looking at it.
                 let _ = self.read(w, &mut g);
@@ -344,6 +359,24 @@ mod tests {
         f.step(&at("/chat/1", true));
         f.step(&Glance::default());
         assert_eq!(f.step(&Glance::default()), Some("idle"));
+    }
+
+    #[test]
+    fn minimized_means_we_cannot_tell() {
+        let minimized = Glance { open: true, minimized: true, ..Glance::default() };
+        let mut f = Follower::default();
+        assert_eq!(f.step(&minimized), None);
+        f.step(&at("/chat/1", true));
+        for _ in 1..LOOKS_MINIMIZED {
+            assert_eq!(f.step(&minimized), None);
+        }
+        assert_eq!(f.step(&minimized), Some("idle"));
+        assert_eq!(f.step(&minimized), None);
+        // Back again: still replying, or finished while we couldn't see
+        assert_eq!(f.step(&at("/chat/1", true)), Some("thinking"));
+        f.step(&minimized);
+        assert_eq!(f.step(&at("/chat/1", false)), None);
+        assert_eq!(f.step(&at("/chat/1", false)), Some("done"));
     }
 
     #[test]
