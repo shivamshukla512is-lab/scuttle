@@ -52,8 +52,6 @@ Get `Scuttle_x.y.z_x64-setup.exe` from [Releases](../../releases) and run it. It
 
 Then click the crab and press **Connect**.
 
-> **The download is a bit behind.** The latest release is still v0.1.0, which has the old crab and doesn't have the settings, the limit forecast, Up next or regular chats. Until there's a new release, you'll need to [build it yourself](#build-it-yourself) to get those.
-
 Windows will probably say it "protected your PC". That's because the app isn't code-signed, which costs money. Click **More info**, then **Run anyway**. Some antivirus apps don't like new unsigned programs either. Trend Micro, for example, blocked a fresh build of Scuttle until we clicked **Open File** in its popup. All the code is here if you want to read it first.
 
 ### Settings

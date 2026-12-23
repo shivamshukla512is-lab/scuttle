@@ -33,13 +33,11 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Scuttle ${{ github.ref_name }}"
           releaseBody: |
-            🦀 A tiny pixel crab for your Windows taskbar that shows what Claude Code is doing. Unofficial, not affiliated with Anthropic.
+            A little pixel crab for your Windows taskbar that shows what Claude is up to. It's a fan project, not made by Anthropic.
 
-            **Download one:**
-            - `Scuttle_..._x64-setup.exe`: installer (recommended, no admin needed)
-            - `Scuttle-portable.exe`: run without installing
+            Get `Scuttle_..._x64-setup.exe` to install it (no admin needed), or `Scuttle-portable.exe` to just run it.
 
-            Windows may show "Windows protected your PC" because the app isn't code-signed. Click **More info → Run anyway**.
+            Windows will probably say it "protected your PC", because the app isn't code-signed. Click **More info**, then **Run anyway**.
           releaseDraft: true
 
       - name: Attach portable exe
