@@ -4,10 +4,20 @@ import type { Gaze, MascotPack, MascotState, PackState, StateAsset, Walk } from 
 import { ART_W, drawCrab } from "./crabSprite";
 import { ACTS, Smoother, poseFor } from "./crabMoves";
 
-/** Box the mascot is drawn in (logical px). Matches CRAB_LOGICAL on the Rust side. */
-export const BOX = 64;
-/** Max height for pack art, leaving headroom for bounces and speech bubbles. */
-const ART_MAX_H = 46;
+/** Max height for pack art as a share of the box, leaving headroom for bounces and speech bubbles. */
+const ART_MAX_H = 46 / 64;
+
+interface Props {
+  /** Side of the square the mascot is drawn in (logical px), from Rust. */
+  box: number;
+  pack: MascotPack | null;
+  state: MascotState;
+  walk: Walk;
+  gaze: Gaze;
+  /** Ducked out of sight. */
+  away: boolean;
+}
+type PackProps = Pick<Props, "box" | "state" | "walk"> & { pack: MascotPack };
 
 /** Which pack animation each app state uses. */
 function packStateFor(state: MascotState, walk: Walk): PackState {
@@ -46,13 +56,13 @@ const ACT_NAMES = Object.keys(ACTS);
 const nextBreak = () => 4 + Math.random() * 7;
 
 /** The built-in crab. Every art pixel covers a whole number of screen pixels, so it stays crisp. */
-function CrabCanvas({ state, walk, gaze }: { state: MascotState; walk: Walk; gaze: Gaze }) {
+function CrabCanvas({ box, state, walk, gaze, away }: Omit<Props, "pack">) {
   const ref = useRef<HTMLCanvasElement>(null);
   const dpr = useDpr();
-  const size = Math.round(BOX * dpr);
+  const size = Math.round(box * dpr);
   // The drawing loop reads the latest of these without restarting.
-  const now = useRef({ state, walk, gaze });
-  now.current = { state, walk, gaze };
+  const now = useRef({ state, walk, gaze, away });
+  now.current = { state, walk, gaze, away };
   const pettedAt = useRef<number | null>(null);
 
   useEffect(() => {
@@ -61,6 +71,7 @@ function CrabCanvas({ state, walk, gaze }: { state: MascotState; walk: Walk; gaz
     const cell = Math.max(1, Math.floor(size / ART_W));
     let timer = 0;
     let drawn = "";
+    let drawnAt = 0;
     let mood = now.current.state;
     let moodSince = performance.now() / 1000;
     let landedAt = -10;
@@ -72,7 +83,7 @@ function CrabCanvas({ state, walk, gaze }: { state: MascotState; walk: Walk; gaz
 
     const tick = () => {
       const t = performance.now() / 1000;
-      const { state, walk, gaze } = now.current;
+      const { state, walk, gaze, away } = now.current;
       if (state !== mood) {
         mood = state;
         moodSince = t;
@@ -103,9 +114,12 @@ function CrabCanvas({ state, walk, gaze }: { state: MascotState; walk: Walk; gaz
       const key = JSON.stringify(pose);
       if (key !== drawn) {
         drawn = key;
+        drawnAt = t;
         drawCrab(ctx, pose, cell);
       }
-      timer = window.setTimeout(tick, state === "sleeping" && walk.mode === "still" ? 33 : 16);
+      // Full speed while he moves; slower once he's held a pose for a bit, and barely when hidden.
+      const resting = walk.mode === "still" && t - drawnAt > 0.25;
+      timer = window.setTimeout(tick, away && resting ? 250 : resting || state === "sleeping" ? 33 : 16);
     };
     tick();
     return () => window.clearTimeout(timer);
@@ -124,7 +138,7 @@ function CrabCanvas({ state, walk, gaze }: { state: MascotState; walk: Walk; gaz
 }
 
 /** A horizontal sprite sheet: `frames` equal-width frames side by side. */
-function SheetSprite({ asset, src, pixelated }: { asset: StateAsset; src: string; pixelated: boolean }) {
+function SheetSprite({ box, asset, src, pixelated }: { box: number; asset: StateAsset; src: string; pixelated: boolean }) {
   const frames = asset.frames ?? 1;
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [frame, setFrame] = useState(0);
@@ -144,7 +158,7 @@ function SheetSprite({ asset, src, pixelated }: { asset: StateAsset; src: string
   }, [frames, asset.fps]);
 
   if (!size) return null;
-  const scale = Math.min(ART_MAX_H / size.h, BOX / size.w);
+  const scale = Math.min((box * ART_MAX_H) / size.h, box / size.w);
   const w = Math.round(size.w * scale);
   const h = Math.round(size.h * scale);
   return (
@@ -162,14 +176,14 @@ function SheetSprite({ asset, src, pixelated }: { asset: StateAsset; src: string
   );
 }
 
-function PackSprite({ pack, state, walk }: { pack: MascotPack; state: MascotState; walk: Walk }) {
+function PackSprite({ box, pack, state, walk }: PackProps) {
   const key = packStateFor(state, walk);
   // Rust already fills every state (falling back to idle), but stay defensive.
   const asset = pack.states[key] ?? pack.states.idle ?? pack.states.walk;
   if (!asset) return null;
   const src = convertFileSrc(asset.path);
   if (asset.frames && asset.frames > 0) {
-    return <SheetSprite asset={asset} src={src} pixelated={pack.pixelated} />;
+    return <SheetSprite box={box} asset={asset} src={src} pixelated={pack.pixelated} />;
   }
   return (
     <img
@@ -177,13 +191,13 @@ function PackSprite({ pack, state, walk }: { pack: MascotPack; state: MascotStat
       alt=""
       draggable={false}
       className={pack.pixelated ? "pixelated" : undefined}
-      style={{ maxWidth: BOX, maxHeight: ART_MAX_H, objectFit: "contain" }}
+      style={{ maxWidth: box, maxHeight: box * ART_MAX_H, objectFit: "contain" }}
     />
   );
 }
 
 /** The user's own art can't act, so it gets simple motion and a speech bubble instead. */
-function PackMascot({ pack, state, walk }: { pack: MascotPack; state: MascotState; walk: Walk }) {
+function PackMascot({ box, pack, state, walk }: PackProps) {
   const moving = walk.mode === "walk";
   // Auto-flip: art faces `pack.facing`; mirror it when walking the other way.
   const flip = pack.autoFlip && moving && (walk.facingLeft ? pack.facing === "right" : pack.facing === "left");
@@ -191,7 +205,7 @@ function PackMascot({ pack, state, walk }: { pack: MascotPack; state: MascotStat
     <>
       <div className={`mascot-motion state-${state}${moving ? " moving" : ""}`}>
         <div className="mascot-art" style={{ transform: flip ? "scaleX(-1)" : undefined }}>
-          <PackSprite pack={pack} state={state} walk={walk} />
+          <PackSprite box={box} pack={pack} state={state} walk={walk} />
         </div>
       </div>
       {state === "waiting" && <div className="bubble alert">!</div>}
@@ -200,13 +214,13 @@ function PackMascot({ pack, state, walk }: { pack: MascotPack; state: MascotStat
   );
 }
 
-export function Mascot({ pack, state, walk, gaze }: { pack: MascotPack | null; state: MascotState; walk: Walk; gaze: Gaze }) {
+export function Mascot({ box, pack, state, walk, gaze, away }: Props) {
   return (
-    <div className="mascot" style={{ width: BOX, height: BOX }}>
+    <div className="mascot" style={{ width: box, height: box }}>
       {!pack || pack.builtin ? (
-        <CrabCanvas state={state} walk={walk} gaze={gaze} />
+        <CrabCanvas box={box} state={state} walk={walk} gaze={gaze} away={away} />
       ) : (
-        <PackMascot pack={pack} state={state} walk={walk} />
+        <PackMascot box={box} pack={pack} state={state} walk={walk} />
       )}
     </div>
   );

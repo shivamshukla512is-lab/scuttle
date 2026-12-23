@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useState } from "react";
 import { MASCOT_STATES, type Forecast, type LiveDto, type LiveSession, type MascotState, type PendingApproval } from "../types";
+import { PixelIcon } from "./PixelIcon";
 
 /** The card's first line, in plain words. */
 const HEADLINE: Record<MascotState, string> = {
@@ -102,7 +103,10 @@ interface Props {
   debug: boolean;
   growUp: boolean;
   style: React.CSSProperties;
+  /** The last thing that went wrong, in plain words. */
+  error: string | null;
   onConnect: () => void;
+  onSettings: () => void;
   onDecide: (id: string, decision: "allow" | "deny" | "ask") => void;
   onDismissApproval: () => void;
   /** What's typed in the next-task box. */
@@ -118,7 +122,7 @@ interface Props {
 }
 
 export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
-  { state, live, session: s, onSelect, overridden, approval, waiting, debug, growUp, style, onConnect, onDecide, onDismissApproval, draft, onDraft, onQueue, onUnqueue, onCopy, onOpenApp, onDebugState, onDebugApproval },
+  { state, live, session: s, onSelect, overridden, approval, waiting, debug, growUp, style, error, onConnect, onSettings, onDecide, onDismissApproval, draft, onDraft, onQueue, onUnqueue, onCopy, onOpenApp, onDebugState, onDebugApproval },
   ref,
 ) {
   const secondsLeft = useCountdown(approval?.approvalId ? approval.expiresMs : null);
@@ -147,7 +151,9 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
 
   const mood = overridden || !s ? state : s.state;
   const headline = HEADLINE[mood] + (s?.project ? ` in ${s.project}` : "");
-  const modelLine = s?.model ? `${s.model}${s.effort ? `, ${s.effort} effort` : ""}` : null;
+  const modelLine = [s?.model, s?.effort && `${s.effort} effort`, s?.written && `${fmtTokens(s.written)} tokens written`]
+    .filter(Boolean)
+    .join(", ");
 
   return (
     <div ref={ref} className={`card ${growUp ? "from-below" : "from-above"}`} style={style}>
@@ -155,94 +161,12 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
         <i className={`mark state-${mood}`} aria-hidden />
         <h1>{headline}</h1>
         {overridden && <span className="aside">preview</span>}
+        <button className="icon" aria-label="Settings" title="Settings" onClick={onSettings}>
+          <PixelIcon name="gear" />
+        </button>
       </header>
       {modelLine && <p className="sub">{modelLine}</p>}
       {now && <p className="now" title={now}>{now}</p>}
-
-      {s ? (
-        <dl className="rows">
-          {!s.app && (
-            <>
-              <dt>Context</dt>
-              {max ? (
-                <>
-                  <dd className="bar-cell">
-                    <PixelBar pct={ctxPct} tone={toneFor(ctxPct)} />
-                  </dd>
-                  <dd className="num">
-                    {fmtTokens(used)} of {fmtTokens(max)}
-                  </dd>
-                </>
-              ) : (
-                <dd className="num wide" title="Claude Code reports the window size after its next reply">
-                  {fmtTokens(used)} used
-                </dd>
-              )}
-            </>
-          )}
-
-          {u?.fiveHourUsed != null && (
-            <>
-              <dt>5-hour</dt>
-              <dd className="bar-cell">
-                <PixelBar pct={u.fiveHourUsed} tone={toneFor(u.fiveHourUsed)} />
-              </dd>
-              <dd className="num" title={fmtReset(u.fiveHourResets) ? `Resets ${fmtReset(u.fiveHourResets)}` : undefined}>
-                {Math.round(u.fiveHourUsed)}% used
-              </dd>
-            </>
-          )}
-          {u?.sevenDayUsed != null && (
-            <>
-              <dt>Week</dt>
-              <dd className="bar-cell">
-                <PixelBar pct={u.sevenDayUsed} tone={toneFor(u.sevenDayUsed)} />
-              </dd>
-              <dd className="num" title={fmtReset(u.sevenDayResets) ? `Resets ${fmtReset(u.sevenDayResets)}` : undefined}>
-                {Math.round(u.sevenDayUsed)}% used
-              </dd>
-            </>
-          )}
-
-          {!s.app && (
-            <>
-              <dt>Written</dt>
-              <dd className="num wide">{fmtTokens(s.written)} tokens</dd>
-            </>
-          )}
-        </dl>
-      ) : (
-        <p className="quiet">
-          {live && !live.serverOk && live.serverError
-            ? live.serverError
-            : !live?.claudeFound
-              ? "Run a task in Claude Code and I'll show it here."
-              : "No Claude Code session right now. Start one and I'll show it here."}
-        </p>
-      )}
-
-      {s && forecasts.map((f) => (
-        <p key={f.text} className={`forecast${f.warn ? " warn" : ""}`}>{f.text}</p>
-      ))}
-      {u?.fiveHourResets && s && (
-        <p className="quiet small">5-hour limit resets {fmtReset(u.fiveHourResets)}.</p>
-      )}
-      {s && !u && !live?.statuslineSeen && (
-        <p className="quiet small">Usage limits show up once Claude Code is installed and signed in.</p>
-      )}
-      {s && u && oldSince && <p className="quiet small">Usage as of {fmtReset(u.asOfMs / 1000)}.</p>}
-      {s?.app && <p className="quiet small">Claude doesn't share context or token counts for this.</p>}
-
-      {live && !live.connected && (
-        <div className="connect">
-          <p className="quiet">
-            {s?.app ? "Connect to follow Claude Code too." : s && !s.hooked ? "These numbers come from the session log. Connect to see what Claude is doing live." : "Connect to see what Claude is doing live."}
-          </p>
-          <button className="btn primary" onClick={onConnect}>
-            Connect
-          </button>
-        </div>
-      )}
 
       {s?.app && s.state === "waiting" && !overridden && (
         <section className="ask live">
@@ -291,6 +215,86 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
             </div>
           )}
         </section>
+      )}
+
+      {s ? (
+        <dl className="rows">
+          {!s.app && (
+            <>
+              <dt>Context</dt>
+              {max ? (
+                <>
+                  <dd className="bar-cell">
+                    <PixelBar pct={ctxPct} tone={toneFor(ctxPct)} />
+                  </dd>
+                  <dd className="num">
+                    {fmtTokens(used)} of {fmtTokens(max)}
+                  </dd>
+                </>
+              ) : (
+                <dd className="num wide" title="Claude Code reports the window size after its next reply">
+                  {fmtTokens(used)} used
+                </dd>
+              )}
+            </>
+          )}
+
+          {u?.fiveHourUsed != null && (
+            <>
+              <dt>5-hour</dt>
+              <dd className="bar-cell">
+                <PixelBar pct={u.fiveHourUsed} tone={toneFor(u.fiveHourUsed)} />
+              </dd>
+              <dd className="num" title={fmtReset(u.fiveHourResets) ? `Resets ${fmtReset(u.fiveHourResets)}` : undefined}>
+                {Math.round(u.fiveHourUsed)}% used
+              </dd>
+            </>
+          )}
+          {u?.sevenDayUsed != null && (
+            <>
+              <dt>Week</dt>
+              <dd className="bar-cell">
+                <PixelBar pct={u.sevenDayUsed} tone={toneFor(u.sevenDayUsed)} />
+              </dd>
+              <dd className="num" title={fmtReset(u.sevenDayResets) ? `Resets ${fmtReset(u.sevenDayResets)}` : undefined}>
+                {Math.round(u.sevenDayUsed)}% used
+              </dd>
+            </>
+          )}
+
+        </dl>
+      ) : (
+        <p className="quiet">
+          {live && !live.serverOk && live.serverError
+            ? live.serverError
+            : !live?.claudeFound
+              ? "Run a task in Claude Code and I'll show it here."
+              : "No Claude Code session right now. Start one and I'll show it here."}
+        </p>
+      )}
+
+      {s && forecasts.map((f) => (
+        <p key={f.text} className={`forecast${f.warn ? " warn" : ""}`}>{f.text}</p>
+      ))}
+      {u?.fiveHourResets && s && (
+        <p className="quiet small">5-hour limit resets {fmtReset(u.fiveHourResets)}.</p>
+      )}
+      {s && !u && !live?.statuslineSeen && (
+        <p className="quiet small">Usage limits show up once Claude Code is installed and signed in.</p>
+      )}
+      {s && u && oldSince && <p className="quiet small">Usage as of {fmtReset(u.asOfMs / 1000)}.</p>}
+      {s?.app && <p className="quiet small">Claude doesn't share context or token counts for this.</p>}
+
+      {error && <p className="problem" role="alert">{error}</p>}
+      {live && !live.connected && (
+        <div className="connect">
+          <p className="quiet">
+            {s?.app ? "Connect to follow Claude Code too." : s && !s.hooked ? "These numbers come from the session log. Connect to see what Claude is doing live." : "Connect to see what Claude is doing live."}
+          </p>
+          <button className="btn primary" onClick={onConnect}>
+            Connect
+          </button>
+        </div>
       )}
 
       {s && sessions.length > 1 && (
