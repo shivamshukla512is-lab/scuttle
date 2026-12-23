@@ -33,7 +33,7 @@ Click the crab to open it.
 
 Sessions in the app's Code tab work like the ones in a terminal, minus the usage numbers.
 
-Regular chats work differently, because the app doesn't tell other programs about them. Scuttle uses Windows' accessibility features, the ones screen readers rely on, to check whether Claude's Stop button is showing. If it is, Claude is still replying. It only uses button names and the page's address, not your conversation, and nothing leaves your computer. To turn it off, untick **Follow the Claude desktop app** in the tray menu.
+Regular chats work differently, because the app doesn't tell other programs about them. Scuttle uses Windows' accessibility features, the ones screen readers rely on, to check whether Claude's Stop button is showing. If it is, Claude is still replying. If the app is asking permission for something, the crab waves you over, but you answer in the app. It only uses button names and the page's address, not your conversation, and nothing leaves your computer. To turn it off, untick **Follow the Claude desktop app** in the tray menu.
 
 There are some limits. The app has to be in English, and Scuttle can only see the chat you have open, so if you switch away mid-reply it won't know when that reply is done.
 

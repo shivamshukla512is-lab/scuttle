@@ -24,6 +24,9 @@ pub struct Glance {
     pub open: bool,
     /// A chat is being answered.
     pub replying: bool,
+    /// Claude is asking permission for something: it offers both Allow and Deny.
+    pub allow: bool,
+    pub deny: bool,
     /// A project page lists threads that are still working.
     pub threads: bool,
     /// The page it was seen on.
@@ -33,6 +36,15 @@ pub struct Glance {
 /// The Stop button shown while Claude replies.
 pub fn is_stop_button(name: &str) -> bool {
     matches!(name.trim(), "Stop response" | "Stop Response" | "Stop")
+}
+
+/// The first button on the app's permission prompt.
+pub fn is_allow_button(name: &str) -> bool {
+    name.trim() == "Allow once"
+}
+
+pub fn is_deny_button(name: &str) -> bool {
+    name.trim() == "Deny"
 }
 
 /// The "Working · 3" heading over a project's busy threads.
@@ -53,11 +65,18 @@ pub struct Follower {
 impl Follower {
     /// The state to show now, or `None` when there's nothing new to say.
     pub fn step(&mut self, g: &Glance) -> Option<&'static str> {
-        if g.replying || g.threads {
+        let asking = g.allow && g.deny;
+        if asking || g.replying || g.threads {
             self.busy = true;
             self.misses = 0;
             self.page.clone_from(&g.page);
-            return Some(if g.replying { "thinking" } else { "working" });
+            return Some(if asking {
+                "waiting"
+            } else if g.replying {
+                "thinking"
+            } else {
+                "working"
+            });
         }
         if !self.busy {
             return None;
@@ -114,7 +133,7 @@ pub fn start(app: AppHandle) {
 
 #[cfg(windows)]
 mod imp {
-    use super::{is_stop_button, is_working_heading, Glance};
+    use super::{is_allow_button, is_deny_button, is_stop_button, is_working_heading, Glance};
     use windows::core::{BOOL, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
     use windows::Win32::System::Com::{
@@ -187,6 +206,8 @@ mod imp {
                     } else {
                         let name = el.CachedName()?.to_string();
                         g.replying |= is_stop_button(&name);
+                        g.allow |= is_allow_button(&name);
+                        g.deny |= is_deny_button(&name);
                         g.threads |= is_working_heading(&name);
                     }
                 }
@@ -247,7 +268,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn at(page: &str, replying: bool) -> Glance {
-        Glance { open: true, replying, threads: false, page: page.into() }
+        Glance { open: true, replying, page: page.into(), ..Glance::default() }
     }
 
     #[test]
@@ -292,6 +313,19 @@ mod tests {
         f.step(&at("/chat/1", true));
         f.step(&Glance::default());
         assert_eq!(f.step(&Glance::default()), Some("idle"));
+    }
+
+    #[test]
+    fn a_permission_prompt_needs_you() {
+        let mut f = Follower::default();
+        f.step(&at("/chat/1", true));
+        // The Stop button is gone while the app asks
+        let asking = Glance { allow: true, deny: true, ..at("/chat/1", false) };
+        assert_eq!(f.step(&asking), Some("waiting"));
+        assert_eq!(f.step(&at("/chat/1", true)), Some("thinking"));
+        // One of the two on its own could be anything
+        let mut f = Follower::default();
+        assert_eq!(f.step(&Glance { deny: true, ..at("/chat/1", false) }), None);
     }
 
     #[test]

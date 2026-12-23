@@ -207,6 +207,10 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
         </div>
       )}
 
+      {s?.app && state === "waiting" && !overridden && (
+        <p className="quiet">Claude is asking permission. Answer it in the Claude app.</p>
+      )}
+
       {approval && (
         <section className={`ask${canDecide ? " live" : ""}`}>
           <p className="ask-title">
