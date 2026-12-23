@@ -41,6 +41,8 @@ async function until(f, ms = 8000) { const t = Date.now(); while (Date.now() - t
     check("buttons pause for the new one", await page.getByRole("button", { name: "Deny", exact: true }).isDisabled());
     await page.getByRole("button", { name: "Deny", exact: true }).click();
     check("second gets Deny", /"deny"/.test(await r2));
+    await sleep(1500);
+    check("card closes after the last answer", !(await page.locator(".card").isVisible()));
     // Look at beta while alpha is busier
     if (!(await page.locator(".card").isVisible())) { await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "toggle-card", payload: null })); await until(() => page.locator(".card").isVisible()); }
     await page.locator(".sessions button").nth(1).click();
