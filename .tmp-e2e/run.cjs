@@ -16,7 +16,8 @@ async function until(f, ms = 8000) { const t = Date.now(); while (Date.now() - t
       let info = ""; for (const c of ["dir /b src-tauri\\target\\release\\*.exe", "netstat -ano | findstr \"9333 47821\"", "tasklist | findstr /i \"scuttle webview\"", "wmic process where \"name='msedgewebview2.exe'\" get commandline"]) { try { info += execSync(c).toString().slice(0, 700) + " ## "; } catch (e) { info += "none ## "; } }
       check("diagnostics", false, info.replace(/\r?\n/g, " / "));
     }
-    const page = b.contexts()[0].pages()[0];
+    let page; const found = await until(async () => { if ((page = b.contexts().flatMap((c) => c.pages())[0])) return true; await b.close(); b = await chromium.connectOverCDP("http://127.0.0.1:9333"); return (page = b.contexts().flatMap((c) => c.pages())[0]); }, 20000);
+    if (!found) { check("page found", false, JSON.stringify(await (await fetch("http://127.0.0.1:9333/json")).json()).slice(0, 800) + lastErr); throw "no page"; }
     page.on("pageerror", (e) => check("no page errors", false, e.message));
     await sleep(3000);
     await ev("alpha", "UserPromptSubmit"); await ev("alpha", "PreToolUse", { tool_name: "Edit", tool_input: { file_path: "C:\\work\\alpha\\main.py" } });
