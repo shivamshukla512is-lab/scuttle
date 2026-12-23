@@ -34,9 +34,11 @@ Click the crab to open it.
 
 Sessions in the app's Code tab work like the ones in a terminal.
 
-Regular chats work differently, because the app doesn't tell other programs about them. Scuttle uses Windows' accessibility features, the ones screen readers rely on, to check whether Claude's Stop button is showing. If it is, Claude is still replying. If Claude asks you a question or needs permission for something, the crab waves you over, but you answer in the app. It only uses the names of buttons and boxes and the page's address, not your conversation, and nothing leaves your computer. To turn it off, untick **Follow the Claude desktop app** in the tray menu.
+Regular chats work differently, because the app doesn't tell other programs about them. Scuttle uses Windows' accessibility features, the ones screen readers rely on, to check whether Claude's Stop button is showing. If it is, Claude is still replying. If Claude asks you a question or needs permission for something, the crab waves you over, but you answer in the app. It uses the names of buttons and boxes, plus the page's title and address so the card can say which chat it means. It doesn't use your conversation, and nothing leaves your computer. To turn it off, untick **Follow the Claude desktop app** in the tray menu.
 
-There are some limits. The app has to be in English, and Scuttle can only see the chat you have open, so if you switch away mid-reply it won't know when that reply is done. It can't see a minimized window either. The crab keeps doing what it was doing for about two minutes, then rests, and it catches up when you bring the app back.
+It should work in every language the Claude app comes in, though we've only tried English.
+
+There are some limits. Scuttle can only see the chat you have open, so if you switch away mid-reply it won't know when that reply is done. It can't see a minimized window either. The crab keeps doing what it was doing for about two minutes, then rests, and it catches up when you bring the app back.
 
 You can still line up your next message while Claude is replying. Scuttle can't send it for you, so when the reply is done the card pops up with a **Copy** button that copies it and opens the Claude app.
 

@@ -35,7 +35,7 @@ const PREVIEW_SESSIONS = [
       detail: "git add -A && git commit -m \"Add the quiz page\"\nnpm run build -- --mode production --base /homework-helper/\nrm -rf old-build",
     }],
   }),
-  previewSession("the Claude app", { app: true, state: "waiting", queued: ["Now make the crab a pirate"] }),
+  previewSession("Crab story with 12 legs", { app: true, state: "waiting", queued: ["Now make the crab a pirate"] }),
   previewSession("robot-arm", { state: "idle", said: "The gripper now closes at half speed, and all 12 tests pass." }),
 ];
 const PREVIEW_LIVE: LiveDto = {

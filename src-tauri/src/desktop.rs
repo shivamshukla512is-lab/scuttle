@@ -2,7 +2,8 @@
 //!
 //! Windows' accessibility tree (what screen readers use) says which buttons a window is showing.
 //! While Claude is replying, the app shows a Stop button; that's all we need. We look at button
-//! names, the label on a question's answer box and the page's address, never at the conversation, and nothing leaves this computer.
+//! names, the label on a question's answer box, and the page's title and address, never at the
+//! conversation, and nothing leaves this computer.
 //! The Code tab runs Claude Code, so `live.rs` already hears from it through hooks.
 
 use crate::claude::Session;
@@ -37,32 +38,101 @@ pub struct Glance {
     pub threads: bool,
     /// The page it was seen on.
     pub page: String,
+    /// The chat's or project's name, if it has one.
+    pub title: Option<String>,
 }
+
+impl Glance {
+    fn asking(&self) -> bool {
+        self.question || (self.allow && self.deny)
+    }
+
+    fn busy(&self) -> bool {
+        self.asking() || self.replying || self.threads
+    }
+
+    /// Add another window. The name comes from the one where something is going on.
+    fn merge(&mut self, w: Glance) {
+        if self.title.is_none() || (w.busy() && !self.busy()) {
+            self.title = w.title;
+        }
+        self.replying |= w.replying;
+        self.allow |= w.allow;
+        self.deny |= w.deny;
+        self.question |= w.question;
+        self.threads |= w.threads;
+        self.page.push_str(&w.page);
+    }
+}
+
+// The app's own labels, in every language it comes in: English, German, French, Spanish, Italian,
+// Portuguese, Indonesian, Japanese, Korean and Hindi.
+const STOP: &[&str] = &[
+    "Stop response", "Stop", "Antwort stoppen", "Stopp", "Stoppen", "Arrêter la réponse", "Arrêter",
+    "Detener respuesta", "Detener", "Interrompi la risposta", "Interrompi", "Ferma",
+    "Interromper resposta", "Parar", "Hentikan respons", "Hentikan", "Berhenti", "応答を停止", "停止",
+    "응답 중지", "중지", "जवाब को रोकें", "रोकें",
+];
+const ALLOW: &[&str] = &[
+    "Allow once", "Einmal erlauben", "Autoriser une fois", "Permitir una vez", "Consenti una volta",
+    "Permitir uma vez", "Izinkan sekali", "今回のみ許可", "一度だけ許可", "한 번 허용", "한 번만 허용",
+    "एक बार अनुमति दें",
+];
+const DENY: &[&str] =
+    &["Deny", "Ablehnen", "Refuser", "Denegar", "Nega", "Negar", "Tolak", "拒否", "거부", "अस्वीकार करें"];
+const SOMETHING_ELSE: &[&str] = &[
+    "Something else", "Etwas anderes", "Autre chose", "Autre raison", "Otra cosa", "Otro motivo",
+    "Qualcos’altro", "Altro motivo", "Altro", "Outra coisa", "Outro motivo", "Jawaban lain",
+    "Alasan lain", "Lainnya", "その他の回答", "その他", "직접 입력", "기타", "कुछ और", "कोई और वजह",
+];
+const WORKING: &[&str] = &[
+    "Working", "In Arbeit", "En cours", "Trabajando", "In corso", "Trabalhando", "Memproses",
+    "Sedang dikerjakan", "処理中", "作業中", "작업 중", "काम कर रहा है", "काम जारी है",
+];
 
 /// The Stop button shown while Claude replies.
 pub fn is_stop_button(name: &str) -> bool {
-    matches!(name.trim(), "Stop response" | "Stop Response" | "Stop")
+    STOP.contains(&name.trim())
+}
+
+/// The label, alone or with something after it, like a shortcut key.
+fn starts_with_label(name: &str, labels: &[&str]) -> bool {
+    let name = name.trim();
+    labels.iter().any(|l| name.strip_prefix(l).is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace)))
 }
 
 /// The first button on the app's permission prompt.
 pub fn is_allow_button(name: &str) -> bool {
-    name.trim() == "Allow once"
+    starts_with_label(name, ALLOW)
 }
 
 pub fn is_deny_button(name: &str) -> bool {
-    name.trim() == "Deny"
+    starts_with_label(name, DENY)
 }
 
 /// The box for typing your own answer, under the choices of a question. It's gone once you answer.
 pub fn is_answer_box(name: &str) -> bool {
-    name.trim() == "Something else"
+    SOMETHING_ELSE.contains(&name.trim())
 }
 
 /// The "Working · 3" heading over a project's busy threads.
 pub fn is_working_heading(name: &str) -> bool {
-    let Some(rest) = name.trim().strip_prefix("Working") else { return false };
-    let count = rest.trim_start_matches([' ', '\u{a0}', '·', '•']);
-    count.len() < rest.len() && count.parse::<u32>().is_ok_and(|n| n > 0)
+    WORKING.iter().filter_map(|w| name.trim().strip_prefix(w)).any(|rest| {
+        let count = rest.trim_start_matches([' ', '\u{a0}', '·', '•']);
+        count.len() < rest.len() && count.parse::<u32>().is_ok_and(|n| n > 0)
+    })
+}
+
+/// A busy thread's link in a project's chat: its title, then "Working".
+pub fn is_working_thread(name: &str) -> bool {
+    WORKING.iter().filter_map(|w| name.trim().strip_suffix(w)).any(|title| title.ends_with(char::is_whitespace))
+}
+
+/// What's open, from the page's title: "Crab story - Claude" is "Crab story".
+pub fn page_title(name: &str) -> Option<&str> {
+    let title = name.trim();
+    let title = [" - Claude Code", " - Claude"].iter().find_map(|end| title.strip_suffix(end))?.trim();
+    (!title.is_empty()).then_some(title)
 }
 
 /// Turns looks into the mascot's states.
@@ -70,6 +140,7 @@ pub fn is_working_heading(name: &str) -> bool {
 pub struct Follower {
     busy: bool,
     page: String,
+    title: Option<String>,
     misses: u32,
     minimized: u32,
 }
@@ -85,12 +156,12 @@ impl Follower {
             return (self.busy && self.minimized == LOOKS_MINIMIZED).then_some("idle");
         }
         self.minimized = 0;
-        let asking = g.question || (g.allow && g.deny);
-        if asking || g.replying || g.threads {
+        if g.busy() {
             self.busy = true;
             self.misses = 0;
             self.page.clone_from(&g.page);
-            return Some(if asking {
+            self.title.clone_from(&g.title);
+            return Some(if g.asking() {
                 "waiting"
             } else if g.replying {
                 "thinking"
@@ -112,14 +183,15 @@ impl Follower {
 }
 
 /// Show the app's state as a session. Returns true if the card or crab should change.
-fn apply(live: &Live, state: &str, now: u64) -> bool {
+fn apply(live: &Live, state: &str, title: Option<&str>, now: u64) -> bool {
     let mut inner = live.inner.lock().unwrap();
     let s = inner.sessions.entry(APP_SESSION.into()).or_insert_with(|| Session {
-        project: "the Claude app".into(),
         app: true,
         ..Session::new(APP_SESSION)
     });
-    let changed = s.state != state;
+    let title = title.unwrap_or("the Claude app");
+    let changed = s.state != state || s.project != title;
+    s.project = title.into();
     s.state = state.into();
     s.updated_ms = now;
     changed
@@ -139,7 +211,9 @@ pub fn start(app: AppHandle) {
             let on = app.state::<crate::AppState>().inner.lock().unwrap().cfg.follow_app;
             let changed = if on {
                 let glance = eyes.get_or_insert_with(imp::Eyes::new).as_ref().map(imp::Eyes::look);
-                glance.and_then(|g| follower.step(&g)).is_some_and(|state| apply(&live, state, live::now_ms()))
+                glance
+                    .and_then(|g| follower.step(&g))
+                    .is_some_and(|state| apply(&live, state, follower.title.as_deref(), live::now_ms()))
             } else {
                 follower = Follower::default();
                 forget(&live)
@@ -155,7 +229,10 @@ pub use imp::bring_forward;
 
 #[cfg(windows)]
 mod imp {
-    use super::{is_allow_button, is_answer_box, is_deny_button, is_stop_button, is_working_heading, Glance};
+    use super::{
+        is_allow_button, is_answer_box, is_deny_button, is_stop_button, is_working_heading, is_working_thread,
+        page_title, Glance,
+    };
     use windows::core::{BOOL, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
     use windows::Win32::System::Com::{
@@ -210,12 +287,16 @@ mod imp {
             let mut g = Glance { open, minimized: open && windows.is_empty(), ..Glance::default() };
             for w in windows {
                 // A window can close while we're looking at it.
-                let _ = self.read(w, &mut g);
+                if let Ok(seen) = self.read(w) {
+                    g.merge(seen);
+                }
             }
             g
         }
 
-        fn read(&self, window: HWND, g: &mut Glance) -> windows::core::Result<()> {
+        fn read(&self, window: HWND) -> windows::core::Result<Glance> {
+            let mut g = Glance::default();
+            let mut working_thread = false;
             unsafe {
                 let root = self.uia.ElementFromHandle(window)?;
                 let found = root.FindAllBuildCache(TreeScope_Descendants, &self.wanted, &self.cache)?;
@@ -228,6 +309,7 @@ mod imp {
                         let address = el.GetCachedPropertyValue(UIA_ValueValuePropertyId)?.to_string();
                         if address.starts_with("https://") {
                             g.page.push_str(&address);
+                            g.title = page_title(&el.CachedName()?.to_string()).map(Into::into);
                         }
                     } else {
                         let name = el.CachedName()?.to_string();
@@ -235,10 +317,13 @@ mod imp {
                         g.allow |= is_allow_button(&name);
                         g.deny |= is_deny_button(&name);
                         g.threads |= is_working_heading(&name);
+                        working_thread |= is_working_thread(&name);
                     }
                 }
             }
-            Ok(())
+            // Anywhere else, it could be a chat that's simply called that.
+            g.threads |= working_thread && g.page.contains("/project/");
+            Ok(g)
         }
     }
 
@@ -326,6 +411,44 @@ mod tests {
         assert!(!is_working_heading("Working"));
         assert!(!is_working_heading("Working3"));
         assert!(!is_working_heading("Working on my essay"));
+        assert!(is_working_thread("Make Scuttle work with Claude app Working"));
+        assert!(!is_working_thread("Working"));
+        assert!(!is_working_thread("Working on my essay"));
+        assert!(is_allow_button("Allow once") && is_allow_button("Allow once Enter"));
+        assert!(!is_allow_button("Allow oncever"));
+    }
+
+    #[test]
+    fn speaks_the_apps_other_languages() {
+        assert!(is_stop_button("Antwort stoppen"));
+        assert!(is_stop_button("応答を停止"));
+        assert!(is_allow_button("Autoriser une fois") && is_deny_button("Refuser"));
+        assert!(is_answer_box("Otra cosa"));
+        assert!(is_working_heading("In Arbeit · 2"));
+        assert!(is_working_thread("Meu projeto Trabalhando"));
+    }
+
+    #[test]
+    fn names_the_chat() {
+        assert_eq!(page_title("Crab story with 12 legs - Claude"), Some("Crab story with 12 legs"));
+        assert_eq!(page_title("Scuttle - Claude Code"), Some("Scuttle"));
+        assert_eq!(page_title("Claude"), None);
+        assert_eq!(page_title(" - Claude"), None);
+    }
+
+    #[test]
+    fn the_busy_window_gives_its_name() {
+        let named = |title: &str, replying| Glance { title: Some(title.into()), ..at("/chat", replying) };
+        let mut g = Glance { open: true, ..Glance::default() };
+        g.merge(named("Quiet", false));
+        g.merge(named("Busy", true));
+        g.merge(named("Also quiet", false));
+        assert_eq!((g.title.as_deref(), g.replying), (Some("Busy"), true));
+        // The name stays with the reply after you open something else
+        let mut f = Follower::default();
+        f.step(&g);
+        f.step(&named("Elsewhere", false));
+        assert_eq!(f.title.as_deref(), Some("Busy"));
     }
 
     #[test]
@@ -413,11 +536,13 @@ mod tests {
     #[test]
     fn shows_up_as_a_session_and_goes_away() {
         let live = Live::new(PathBuf::from("/nonexistent"), None);
-        assert!(apply(&live, "thinking", 1000));
-        assert!(!apply(&live, "thinking", 2000));
+        assert!(apply(&live, "thinking", None, 1000));
+        assert!(!apply(&live, "thinking", None, 2000));
         let s = live.dto().session.unwrap();
         assert!(s.app);
         assert_eq!((s.project.as_str(), s.state.as_str(), s.updated_ms), ("the Claude app", "thinking", 2000));
+        assert!(apply(&live, "thinking", Some("Crab story"), 3000));
+        assert_eq!(live.dto().session.unwrap().project, "Crab story");
         assert!(live::queue_task(&live, APP_SESSION, "now make it rhyme"));
         assert!(forget(&live));
         assert!(live.dto().session.is_none());

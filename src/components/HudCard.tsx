@@ -307,7 +307,7 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
 
       {s && (canQueue || queued.length > 0) && (
         <section className="next" key={s.id /* a session switch must not redirect typing */}>
-          <p className="next-title">Up next{s.project ? ` in ${s.project}` : ""}</p>
+          <p className="next-title">Up next{s.project && !s.app ? ` in ${s.project}` : ""}</p>
           {queued.length > 0 && (
             <ol>
               {queued.map((task, i) => (
