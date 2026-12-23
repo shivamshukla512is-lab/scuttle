@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { Gaze, MascotPack, MascotState, PackState, StateAsset, Walk } from "../types";
 import { ART_W, drawCrab } from "./crabSprite";
-import { ACTS, Smoother, poseFor } from "./crabMoves";
+import { ACTS, Smoother, Tumble, poseFor } from "./crabMoves";
 
 /** Max height for pack art as a share of the box, leaving headroom for bounces and speech bubbles. */
 const ART_MAX_H = 46 / 64;
@@ -77,6 +77,7 @@ function CrabCanvas({ box, state, walk, gaze, away }: Omit<Props, "pack">) {
     let landedAt = -10;
     let asleepAt = -10;
     const smoother = new Smoother();
+    const tumble = new Tumble();
     let wasInAir = false;
     let mode = now.current.walk.mode;
     let modeSince = moodSince;
@@ -112,6 +113,7 @@ function CrabCanvas({ box, state, walk, gaze, away }: Omit<Props, "pack">) {
         t: STILL.matches && walk.mode === "still" ? 5 : t - moodSince,
         walk,
         moved: STILL.matches ? 0 : t - modeSince,
+        turn: STILL.matches ? 0 : tumble.step(walk, t),
         gaze,
         act: act && { name: act.name, p: (t - act.since) / ACTS[act.name].seconds },
         petted: pettedAt.current == null ? null : t - pettedAt.current,
@@ -126,7 +128,7 @@ function CrabCanvas({ box, state, walk, gaze, away }: Omit<Props, "pack">) {
       }
       // Full speed while he moves; slower once he's held a pose for a bit, and barely when hidden.
       const resting = walk.mode === "still" && t - drawnAt > 0.25;
-      timer = window.setTimeout(tick, away && resting ? 250 : resting || state === "sleeping" ? 33 : 16);
+      timer = window.setTimeout(tick, away && resting ? 250 : resting || (state === "sleeping" && walk.mode === "still") ? 33 : inAir ? 8 : 16);
     };
     tick();
     return () => window.clearTimeout(timer);

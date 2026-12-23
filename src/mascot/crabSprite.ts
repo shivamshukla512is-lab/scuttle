@@ -75,10 +75,12 @@ export interface Pose {
   left: Claw;
   right: Claw;
   legs: Legs;
-  /** Quarter turns clockwise, for tumbling through the air. Anything else would blur his pixels. */
+  /** Turned clockwise about his middle, in radians, for tumbling through the air. */
   turn: number;
-  /** Squashed flat against the left (-1) or right (1) side of the box. */
+  /** Flat against a side of the screen: the left (-1) or right (1). */
   splat: -1 | 0 | 1;
+  /** How much further the bump squashes him, from 0. */
+  squash: number;
   /** Step in the leg cycle. */
   step: number;
   bed: Bed | null;
@@ -99,6 +101,7 @@ export const REST: Pose = {
   legs: "stand",
   turn: 0,
   splat: 0,
+  squash: 0,
   step: 0,
   bed: null,
   prop: null,
@@ -329,16 +332,16 @@ function drawArm(plot: Plot, claw: Claw, top: number, left: boolean) {
   }
 }
 
-/** Turn a square of the crab's own drawing about his middle, and centre him in the box. */
-function turned(plot: Plot, turn: number): Plot {
-  const [cx, cy, mid] = [(ART_W - 1) / 2, 17.5, (ART_H - 1) / 2];
-  const [cos, sin] = [[1, 0], [0, 1], [-1, 0], [0, -1]][((turn % 4) + 4) % 4];
-  return (x, y, c) => plot(mid + (x - cx) * cos - (y - cy) * sin, mid + (x - cx) * sin + (y - cy) * cos, c);
-}
+/** His middle, in art pixels: the point he tumbles about. */
+const MIDDLE = { x: ART_W / 2, y: 18 };
+/** Where the side of the screen is when he's splatted on the right one. The box hangs over it. */
+const WALL = 21;
+/** He's drawn here first when he has to be turned or squashed. */
+const scratch = document.createElement("canvas");
 
-/** Splatted on the right side of the box. `right` is the first column past it. */
-function drawSplat(plot: Plot, pose: Pose, right: number) {
-  const x = right - 12;
+/** Splatted on the right side of the screen. */
+function drawSplat(plot: Plot, pose: Pose) {
+  const x = WALL - 12;
   // Legs and the far claw are still catching up.
   [15, 18, 21].forEach((y, i) => {
     const kick = (pose.step + i) % 2;
@@ -350,7 +353,7 @@ function drawSplat(plot: Plot, pose: Pose, right: number) {
   stamp(plot, ["rr"], x + 1, 18);
   stamp(plot, ["rr"], x + 9, 18);
   stamp(plot, MOUTHS[pose.mouth], x + 4, 18);
-  stamp(plot, CLAW_OPEN, right - 6, 3, true);
+  stamp(plot, CLAW_OPEN, WALL - 6, 3, true);
   stamp(plot, CLAW_OPEN, x - 6, 8);
 }
 
@@ -365,17 +368,40 @@ export function drawCrab(ctx: CanvasRenderingContext2D, pose: Pose, cell: number
     ctx.fillStyle = c;
     ctx.fillRect(ox + Math.round(x * cell), oy + Math.round(y * cell), cell, cell);
   };
-  const upright: Plot = (x, y, c) => rect(x + pose.x, y + pose.y, c);
-  const crab = pose.turn % 4 ? turned(upright, pose.turn) : upright;
-
-  if (pose.splat) {
-    // All the way to the box's edge, which is the edge of the screen.
-    const right = ART_W + Math.floor(ox / cell);
-    const flip = pose.splat < 0;
-    drawSplat((x, y, c) => rect(flip ? ART_W - 1 - x : x, y, c), pose, right);
+  if (pose.splat || pose.turn) {
+    scratch.width = width;
+    scratch.height = height;
+    const loose = scratch.getContext("2d")!;
+    const plot: Plot = (x, y, c) => {
+      loose.fillStyle = c;
+      loose.fillRect(ox + Math.round(x * cell), oy + Math.round(y * cell), cell, cell);
+    };
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    if (pose.splat) {
+      drawSplat(plot, pose);
+      if (pose.splat < 0) {
+        ctx.translate(width, 0);
+        ctx.scale(-1, 1);
+      }
+      // Pinned to the wall by his cheek.
+      const y = oy + MIDDLE.y * cell;
+      ctx.translate(width * 0.75, y);
+      ctx.scale(1 - pose.squash, 1 + pose.squash * 0.5);
+      ctx.translate(-(ox + WALL * cell), -y);
+    } else {
+      drawCrab(loose, { ...pose, turn: 0, y: 0, effects: [] }, cell);
+      const [x, y] = [ox + MIDDLE.x * cell, oy + MIDDLE.y * cell];
+      ctx.translate(x, y + Math.round(pose.y * cell));
+      ctx.rotate(pose.turn);
+      ctx.translate(-x, -y);
+    }
+    ctx.drawImage(scratch, 0, 0);
+    ctx.restore();
     for (const e of pose.effects) stamp(rect, EFFECTS[e.art], e.x, e.y);
     return;
   }
+  const crab: Plot = (x, y, c) => rect(x + pose.x, y + pose.y, c);
 
   const bed = pose.bed;
   // Bedding slides up from behind the taskbar's edge, and back down again.

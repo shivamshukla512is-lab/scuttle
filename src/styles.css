@@ -88,12 +88,13 @@ body,
 .mascot-motion.state-waiting { animation: bounce 0.6s ease-in-out infinite; }
 .mascot-motion.state-done { animation: jump 0.7s ease-out infinite; }
 .mascot-motion.state-error { animation: wobble 0.4s ease-in-out infinite; }
-/* Thrown: tumbles about his middle, then flattens against the side he hits. */
+/* Thrown: tumbles about his middle, then flattens against the side he hits, which is a
+   quarter of the way into his box. */
 .mascot-motion.thrown { animation: tumble 0.5s linear infinite; transform-origin: 50% 64%; }
 .mascot-motion.thrown.leftward { animation-direction: reverse; }
-.mascot-motion.hit { animation: splat 0.35s ease-out; }
-.mascot-motion.hit.leftward { transform-origin: 0 100%; }
-.mascot-motion.hit.rightward { transform-origin: 100% 100%; }
+.mascot-motion.hit { animation: splat 0.24s ease-out; }
+.mascot-motion.hit.leftward { transform-origin: 25% 100%; }
+.mascot-motion.hit.rightward { transform-origin: 75% 100%; }
 .mascot-motion.state-sleeping .mascot-art { filter: brightness(0.6) saturate(0.6); }
 
 @keyframes breathe {

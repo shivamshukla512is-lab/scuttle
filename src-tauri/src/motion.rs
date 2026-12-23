@@ -18,9 +18,10 @@ const THROW_SPEED: f64 = 700.0;
 const MAX_THROW: f64 = 3000.0;
 /// His speed when you let go is measured over this long, so one jumpy mouse report can't fling him.
 const SWING: f64 = 0.06;
-/// Hits a side of the screen faster than this: he sticks there for a moment, and is dizzy after.
+/// Hits a side of the screen faster than this: he sticks to it, sliding down, and is dizzy after.
+/// Only the first time, or a throw into a corner would keep stopping.
 const HARD_HIT: f64 = 600.0;
-const STUCK: f64 = 0.35;
+const STUCK: f64 = 0.24;
 const DAZED: f64 = 1.6;
 /// Lands faster than this: he bounces.
 const HARD_LANDING: f64 = 350.0;
@@ -34,7 +35,7 @@ pub enum Mode {
     Still,
     Walk,
     Fall,
-    /// Flying through the air, until he first touches something.
+    /// Tumbling through the air.
     Thrown,
     /// Flat against a side of the screen.
     Hit,
@@ -63,31 +64,30 @@ struct Flight {
     spare: f64,
     /// How much longer he sticks to the side he hit.
     stuck: f64,
-    touched: bool,
     grounded: bool,
     hit_side: bool,
 }
 
 impl Flight {
     fn tick(&mut self) {
+        let (s, r) = (self.scale, self.room);
         if self.stuck > 0.0 {
             self.stuck -= TICK;
-            return;
+            self.vel.1 += 0.3 * GRAVITY * s * TICK;
+        } else {
+            self.vel.1 += GRAVITY * s * TICK;
+            self.pos.0 += self.vel.0 * TICK;
         }
-        let (s, r) = (self.scale, self.room);
-        self.vel.1 += GRAVITY * s * TICK;
-        self.pos.0 += self.vel.0 * TICK;
         self.pos.1 += self.vel.1 * TICK;
 
-        let outward = if self.pos.0 <= r.left { self.vel.0 < 0.0 } else { self.pos.0 >= r.right && self.vel.0 > 0.0 };
+        let outward = (self.pos.0 <= r.left && self.vel.0 < 0.0) || (self.pos.0 >= r.right && self.vel.0 > 0.0);
         self.pos.0 = self.pos.0.clamp(r.left, r.right);
         if outward {
-            let hard = self.vel.0.abs() > HARD_HIT * s;
+            let hard = !self.hit_side && self.vel.0.abs() > HARD_HIT * s;
             self.vel.0 *= -0.35;
             if hard {
-                self.vel.1 = 0.0;
+                self.vel.1 *= 0.4;
                 self.stuck = STUCK;
-                self.touched = true;
                 self.hit_side = true;
             }
         }
@@ -98,7 +98,7 @@ impl Flight {
         self.grounded = false;
         if self.pos.1 >= r.floor {
             self.pos.1 = r.floor;
-            self.touched = true;
+            self.stuck = 0.0;
             if self.vel.1 > HARD_LANDING * s {
                 self.vel.1 *= -0.38;
                 self.vel.0 *= 0.7;
@@ -112,7 +112,7 @@ impl Flight {
     }
 
     fn over(&self) -> bool {
-        self.grounded && self.vel.0 == 0.0 && self.stuck <= 0.0
+        self.grounded && self.vel.0 == 0.0
     }
 
     fn mode(&self) -> Mode {
@@ -120,7 +120,7 @@ impl Flight {
             Mode::Hit
         } else if self.grounded {
             Mode::Skid
-        } else if self.touched {
+        } else if self.hit_side {
             Mode::Fall
         } else {
             Mode::Thrown
@@ -217,7 +217,6 @@ impl Mover {
             scale,
             spare: 0.0,
             stuck: 0.0,
-            touched: false,
             grounded: false,
             hit_side: false,
         };
@@ -445,6 +444,10 @@ mod tests {
                 let path = fly(&mut m, home, fps);
                 assert!(path.iter().all(|(_, p)| (0.0..=1856.0).contains(&p.0) && (0.0..=968.0).contains(&p.1)));
                 assert!(!path.iter().any(|(s, _)| *s == Mode::Walk), "no shuffling over afterwards");
+                for w in path.windows(2) {
+                    let step = (w[1].1.0 - w[0].1.0).hypot(w[1].1.1 - w[0].1.1);
+                    assert!(step <= 1.6 * MAX_THROW / fps, "no jumps: {step} px at {fps} fps");
+                }
                 assert_eq!(path.last().unwrap(), &(Mode::Still, (home.0 as f64, 968.0)));
             }
         }
@@ -460,6 +463,20 @@ mod tests {
             assert_eq!(&order[..3], &[Mode::Thrown, Mode::Hit, Mode::Fall]);
             assert_eq!(&order[order.len() - 2..], &[Mode::Dazed, Mode::Still]);
             assert!(path.iter().filter(|(s, _)| *s == Mode::Hit).all(|(_, p)| p.0 == side));
+        }
+    }
+
+    #[test]
+    fn a_throw_into_a_corner_sticks_only_once_and_keeps_moving() {
+        for v in [(-2800.0, 1500.0), (2800.0, 1500.0), (-2000.0, -2200.0), (2500.0, -1800.0)] {
+            let (mut m, home) = swing(v.0, v.1, 60.0, 1.0);
+            let path = fly(&mut m, home.unwrap(), 60.0);
+            let mut order: Vec<Mode> = path.iter().map(|(s, _)| *s).collect();
+            order.dedup();
+            assert_eq!(order.iter().filter(|s| **s == Mode::Hit).count(), 1);
+            for w in path.windows(2).filter(|w| w[0].0 == Mode::Hit && w[1].0 == Mode::Hit) {
+                assert!(w[0].1 != w[1].1, "slides rather than freezes");
+            }
         }
     }
 
