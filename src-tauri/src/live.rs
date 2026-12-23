@@ -727,15 +727,15 @@ mod tests {
     fn asks_for_usage_only_when_it_helps() {
         let live = Live::new(PathBuf::from("/nonexistent"), None);
         let now = 100_000_000;
-        assert!(!live.wants_usage(now, 1000, 5000), "Claude isn't in use");
+        assert!(!live.wants_usage(now, 1000, 6000), "Claude isn't in use");
         let s = Session { updated_ms: now - 4000, ..Session::new("s1") };
         live.inner.lock().unwrap().sessions.insert("s1".into(), s);
-        assert!(live.wants_usage(now, 1000, 5000));
+        assert!(live.wants_usage(now, 1000, 6000));
         live.set_usage(Usage { five_hour_used: Some(3.0), ..Usage::default() }, now);
         assert_eq!(live.dto().usage.unwrap().as_of_ms, now);
-        assert!(!live.wants_usage(now + 500, 1000, 5000), "just asked");
-        assert!(live.wants_usage(now + 1000, 1000, 5000));
-        assert!(!live.wants_usage(now + 2000, 1000, 5000), "Claude went quiet");
+        assert!(!live.wants_usage(now + 500, 1000, 6000), "just asked");
+        assert!(live.wants_usage(now + 1000, 1000, 6000));
+        assert!(!live.wants_usage(now + 2000, 1000, 6000), "Claude went quiet");
     }
 
     #[test]
