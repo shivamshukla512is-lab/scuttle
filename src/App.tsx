@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Mascot, BOX } from "./mascot/Mascot";
 import { WAKING } from "./mascot/crabMoves";
 import { HudCard } from "./components/HudCard";
-import type { Layout, LiveDto, MascotPack, MascotState, PendingApproval, Settings, Walk, Gaze } from "./types";
+import type { Layout, LiveDto, LiveSession, MascotPack, MascotState, PendingApproval, Settings, Walk, Gaze } from "./types";
 
 /** Matches CARD_LOGICAL in lib.rs. */
 const CARD_W = 360;
@@ -20,18 +20,30 @@ const PEEK_LINGER_MS = 1500;
 const IN_TAURI = "__TAURI_INTERNALS__" in window;
 
 // Used by the debug "+ approval" button, and as sample data in the browser preview.
-const FAKE_APPROVAL: PendingApproval = { tool: "Bash", detail: "npm run build && npm test", approvalId: null };
+const FAKE_APPROVAL: PendingApproval = { id: "fake", tool: "Bash", detail: "npm run build && npm test", approvalId: null };
+const previewSession = (id: string, more: Partial<LiveSession>): LiveSession => ({
+  id, project: id, state: "working", model: "Opus 5.5", effort: "medium",
+  contextUsed: 163_000, contextMax: 200_000, written: 83_000, costUsd: null, pending: [],
+  activity: null, said: null, queued: [], hooked: true, updatedMs: 0, ...more,
+});
+const PREVIEW_SESSIONS = [
+  previewSession("scuttle", { activity: "Editing HudCard.tsx", queued: ["Update the README with the new screenshots"] }),
+  previewSession("homework-helper", {
+    state: "waiting",
+    pending: [{
+      id: "p1", tool: "Bash", approvalId: "p1", expiresMs: Date.now() + 30_000,
+      detail: "git add -A && git commit -m \"Add the quiz page\"\nnpm run build -- --mode production --base /homework-helper/\nrm -rf old-build",
+    }],
+  }),
+  previewSession("robot-arm", { state: "idle", said: "The gripper now closes at half speed, and all 12 tests pass." }),
+];
 const PREVIEW_LIVE: LiveDto = {
   connected: true,
   serverOk: true,
   serverError: null,
   claudeFound: true,
-  sessionCount: 1,
-  session: {
-    id: "preview", project: "scuttle", state: "working", model: "Opus 5.5", effort: "medium",
-    contextUsed: 163_000, contextMax: 200_000, written: 83_000, costUsd: null, pending: null,
-    queued: ["Update the README with the new screenshots"], hooked: true, updatedMs: 0,
-  },
+  session: PREVIEW_SESSIONS[1],
+  sessions: PREVIEW_SESSIONS,
   statuslineSeen: true,
   fiveHourForecast: { runsOutAt: Date.now() / 1000 + 40 * 60, warn: true },
   sevenDayForecast: { runsOutAt: null, warn: false },
@@ -52,8 +64,10 @@ export default function App() {
   /** Debug buttons override the live state until "live" is clicked. */
   const [override, setOverride] = useState<MascotState | null>(null);
   const [fakeApproval, setFakeApproval] = useState(false);
-  /** The pending prompt the user hid, so it doesn't keep popping back. */
-  const [hiddenPending, setHiddenPending] = useState<string | null>(null);
+  /** Prompts the user hid, so they don't keep popping back. */
+  const [hidden, setHidden] = useState<string[]>([]);
+  /** The session on the card. It stays put while the card is open, whatever the others do. */
+  const [shownId, setShownId] = useState<string | null>(null);
   /** Half-typed next tasks, per session, so they survive closing the card or switching sessions. */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [walk, setWalk] = useState<Walk>({ mode: "still", facingLeft: true });
@@ -106,13 +120,24 @@ export default function App() {
   // What the mascot shows: debug override, else the live session, else asleep.
   const liveState: MascotState = live?.session?.state ?? "sleeping";
   const state: MascotState = override ?? liveState;
-  const livePending = live?.session?.pending ?? null;
-  const pendingKey = livePending ? `${live?.session?.id}:${livePending.tool}:${livePending.detail}` : null;
-  const approval: PendingApproval | null = fakeApproval
-    ? FAKE_APPROVAL
-    : !override && state === "waiting" && livePending && pendingKey !== hiddenPending
-      ? livePending
-      : null;
+  const sessions = live?.sessions ?? [];
+  const shown = sessions.find((s) => s.id === shownId) ?? live?.session ?? null;
+  const sessionId = shown?.id ?? "";
+
+  // Everything waiting for you, in any session. Ones you can answer here come first, then oldest
+  // first, so a new request never takes the place of the one you're reading.
+  const asks = sessions
+    .flatMap((s) => s.pending.map((p) => ({ ...p, project: s.project })))
+    .filter((p) => !hidden.includes(p.id))
+    .sort((a, b) => Number(!a.approvalId) - Number(!b.approvalId) || (a.expiresMs ?? 0) - (b.expiresMs ?? 0));
+  const ask = fakeApproval ? { ...FAKE_APPROVAL, project: "" } : override ? null : (asks[0] ?? null);
+  /** Changes when there's something new to answer. */
+  const answerable = asks.filter((p) => p.approvalId).map((p) => p.approvalId).join();
+
+  useEffect(() => {
+    if (!wantOpen) setShownId(null);
+    else if (sessionId && shownId !== sessionId) setShownId(sessionId);
+  }, [wantOpen, sessionId, shownId]);
 
   // ── Tell Rust what the mascot is doing (walk along the taskbar / stay visible over fullscreen) ──
   const lastState = useRef(state);
@@ -146,7 +171,7 @@ export default function App() {
       if (!open) peeked.current = true;
       return true;
     });
-  }, [state, settings.autoPeek, livePending?.approvalId]);
+  }, [state, settings.autoPeek, answerable]);
 
   // Close it again once that's dealt with elsewhere, unless you're using the card.
   useEffect(() => {
@@ -198,7 +223,7 @@ export default function App() {
     const ro = new ResizeObserver(sync);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [wantOpen, !!approval, settings.debug, !!live?.session, !!live?.usage, live?.connected]);
+  }, [wantOpen, !!ask, settings.debug, !!live?.session, !!live?.usage, live?.connected]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setWantOpen(false);
@@ -242,17 +267,19 @@ export default function App() {
 
   const onDecide = async (id: string, decision: "allow" | "deny" | "ask") => {
     if (IN_TAURI) await invoke("decide_approval", { id, decision });
-    if (decision !== "ask") setWantOpen(false);
+    if (decision !== "ask" && asks.length <= 1) setWantOpen(false);
   };
 
-  const sessionId = live?.session?.id ?? "";
   const setDraft = (id: string, text: string) => setDrafts((d) => ({ ...d, [id]: text }));
 
   const onQueue = async () => {
     const task = (drafts[sessionId] ?? "").trim();
     if (!task) return;
     if (!IN_TAURI) {
-      setLive((l) => l?.session ? { ...l, session: { ...l.session, queued: [...l.session.queued, task] } } : l);
+      setLive((l) => l && {
+        ...l,
+        sessions: l.sessions.map((s) => (s.id === sessionId ? { ...s, queued: [...s.queued, task] } : s)),
+      });
     } else if (!(await invoke<boolean>("queue_task", { session: sessionId, task }))) {
       return; // keep what they typed
     }
@@ -293,8 +320,11 @@ export default function App() {
           ref={cardRef}
           state={state}
           live={live}
+          session={shown}
+          onSelect={setShownId}
           overridden={override !== null}
-          approval={approval}
+          approval={ask}
+          waiting={fakeApproval ? 1 : asks.length}
           debug={settings.debug}
           growUp={layout.growUp}
           style={{
@@ -314,7 +344,7 @@ export default function App() {
           onUnqueue={onUnqueue}
           onDismissApproval={() => {
             if (fakeApproval) setFakeApproval(false);
-            else setHiddenPending(pendingKey);
+            else if (ask) setHidden((h) => [...h.slice(-50), ask.id]);
           }}
           onDebugState={(m) => {
             setOverride(m);

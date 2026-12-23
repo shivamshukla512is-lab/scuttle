@@ -14,7 +14,7 @@ const STATUSLINE_FLAG: &str = "--statusline";
 pub const APPROVAL_HOOK_TIMEOUT: u64 = 45;
 
 /// Events Scuttle listens to.
-pub const EVENTS: [&str; 13] = [
+pub const EVENTS: [&str; 14] = [
     "SessionStart",
     "UserPromptSubmit",
     "PreToolUse",
@@ -23,6 +23,7 @@ pub const EVENTS: [&str; 13] = [
     "PermissionRequest",
     "Notification",
     "SubagentStart",
+    "SubagentStop",
     "PreCompact",
     "PostCompact",
     "Stop",

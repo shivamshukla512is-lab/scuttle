@@ -240,6 +240,8 @@ body,
 }
 .ask.live .ask-title { color: var(--amber); }
 .ask-title {
+  display: flex;
+  gap: 8px;
   margin: 0 0 8px;
   font-weight: 600;
 }
@@ -252,14 +254,60 @@ body,
   color: var(--text);
   background: #1c1b1a;
   border-radius: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* All of it, always: you can't judge a command you can't read. */
+  max-height: 11.2em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--muted) transparent;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   user-select: text;
+  -webkit-user-select: text;
 }
 .forecast { margin: 10px 0 0; }
 .forecast.warn { color: var(--amber); font-weight: 600; }
 .forecast + .quiet.small { margin-top: 2px; }
+
+.now {
+  margin: 2px 0 0 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Every Claude that's running. Click one to see it. */
+.sessions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--edge);
+}
+.sessions button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -6px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  text-align: left;
+}
+.sessions button:hover,
+.sessions button[aria-pressed="true"] { background: #2f2e2b; }
+.sessions b {
+  flex: none;
+  max-width: 45%;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sessions span {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* Tasks lined up for when Claude finishes. */
 .next {
@@ -307,7 +355,8 @@ body,
   outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
-.btn:disabled {
+/* Not .primary: it's only for a moment, and a colour flash would be distracting. */
+.btn:disabled:not(.primary) {
   color: var(--muted);
   cursor: default;
 }

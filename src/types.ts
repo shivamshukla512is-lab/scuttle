@@ -62,7 +62,9 @@ export interface Gaze {
 }
 
 export interface PendingApproval {
+  id: string;
   tool: string;
+  /** The whole request, never shortened. */
   detail: string;
   /** Set while Scuttle is holding the request so you can Allow/Deny from the card. */
   approvalId?: string | null;
@@ -83,7 +85,12 @@ export interface LiveSession {
   contextPct?: number | null;
   written: number;
   costUsd: number | null;
-  pending: PendingApproval | null;
+  /** What Claude is waiting on you for, oldest first. */
+  pending: PendingApproval[];
+  /** What Claude is doing right now, in plain words. */
+  activity: string | null;
+  /** The first line of Claude's last reply. */
+  said: string | null;
   /** Tasks lined up for when Claude finishes, in order. */
   queued: string[];
   /** False = no hooks yet, the state is a guess from the transcript. */
@@ -111,8 +118,10 @@ export interface LiveDto {
   serverOk: boolean;
   serverError: string | null;
   claudeFound: boolean;
+  /** The one the crab acts out. */
   session: LiveSession | null;
-  sessionCount: number;
+  /** All of them, in the order they turned up. */
+  sessions: LiveSession[];
   usage: Usage | null;
   /** Null until there's enough to go on. */
   fiveHourForecast: Forecast | null;
