@@ -13,7 +13,7 @@ mod usage;
 
 use config::Config;
 use geometry::{place, perch, snap, Env, Rect};
-use motion::{Mode, Mover};
+use motion::{Mode, Mover, Room};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -26,7 +26,7 @@ use tauri_plugin_autostart::ManagerExt;
 pub use live::statusline_main;
 
 /// Card width and its tallest height, in logical pixels. The width matches CARD_W in App.tsx.
-const CARD_LOGICAL: (f64, f64) = (360.0, 680.0);
+const CARD_LOGICAL: (f64, f64) = (360.0, 710.0);
 /// How long the crab takes to duck out of sight. Matches `.root.away` in styles.css.
 const DUCK: Duration = Duration::from_millis(260);
 /// The crab's eyes follow the mouse within this distance (logical px).
@@ -42,6 +42,9 @@ pub struct Inner {
     pub cfg: Config,
     /// Where the crab lives (top-left, physical px): perched on the taskbar, or where it was dropped.
     home: (i32, i32),
+    /// Where the window's shape was last worked out for. Follows `home`, except while the crab is
+    /// carried or flying: reshaping it mid-move would leave him drawn outside of it.
+    spot: (i32, i32),
     /// Where it is right now.
     mover: Mover,
     /// Card height in logical px while expanded.
@@ -90,6 +93,15 @@ impl Inner {
         env.px(self.cfg.crab_size.px())
     }
 
+    /// In someone's hand, or in the air.
+    fn aloft(&self) -> bool {
+        self.held.is_some() || self.mover.flying()
+    }
+
+    fn spot(&self) -> (i32, i32) {
+        if self.aloft() { self.spot } else { self.home }
+    }
+
     /// Tell the motion thread something changed.
     fn wake(&self) {
         if let Some(t) = &self.motion {
@@ -122,12 +134,24 @@ fn resolve_home(window: &WebviewWindow, inner: &Inner) -> (i32, i32) {
     }
 }
 
+/// The monitor the window's shape is worked out for, at the scale of the one the crab is on.
+fn shape_env(window: &WebviewWindow, inner: &Inner) -> Env {
+    let env = env_for(window, inner.spot());
+    if !inner.aloft() {
+        return env;
+    }
+    let at = if inner.held.is_some() { inner.mover.rounded() } else { inner.home };
+    Env { scale: env_for(window, at).scale, ..env }
+}
+
 /// Work out the window's shape and the UI layout for the current state.
 fn compute(env: &Env, inner: &Inner) -> (geometry::Placement, LayoutDto) {
     let card_max = (env.px(CARD_LOGICAL.0), env.px(CARD_LOGICAL.1));
-    let p = place(env, inner.home, inner.crab_px(env), card_max, inner.card.map(|h| env.px(h)));
+    // The card waits for a thrown crab to land.
+    let card = inner.card.filter(|_| !inner.mover.flying());
+    let p = place(env, inner.spot(), inner.crab_px(env), card_max, card.map(|h| env.px(h)));
     let layout = LayoutDto {
-        expanded: inner.card.is_some(),
+        expanded: card.is_some(),
         grow_up: p.grow_up,
         grow_left: p.grow_left,
         crab_x: p.crab.0 as f64 / env.scale,
@@ -139,7 +163,7 @@ fn compute(env: &Env, inner: &Inner) -> (geometry::Placement, LayoutDto) {
 }
 
 fn layout_now(window: &WebviewWindow, inner: &Inner) -> LayoutDto {
-    compute(&env_for(window, inner.home), inner).1
+    compute(&shape_env(window, inner), inner).1
 }
 
 // ───────────────────────────── Commands called from the UI ─────────────────────────────
@@ -220,17 +244,31 @@ fn set_expanded(window: WebviewWindow, state: St, expanded: bool, card_h: f64) -
 fn drag_begin(state: St, grab_x: f64, grab_y: f64) {
     let mut inner = state.inner.lock().unwrap();
     inner.card = None;
+    inner.spot = inner.spot();
     inner.held = Some((grab_x, grab_y));
     inner.wake();
 }
 
+/// `let_go`: the user released the crab, rather than something interrupting the drag.
 #[tauri::command]
-fn drag_end(window: WebviewWindow, state: St) -> LayoutDto {
+fn drag_end(window: WebviewWindow, state: St, let_go: bool) -> LayoutDto {
     let mut inner = state.inner.lock().unwrap();
     if inner.held.take().is_some() {
         let at = inner.mover.rounded();
         let env = env_for(&window, at);
-        inner.home = snap(&env, at.0, at.1, inner.crab_px(&env));
+        let crab = inner.crab_px(&env);
+        // Tumbling, he's a ball in the lower middle of his box. It's the ball that hits things, so
+        // the empty part of the box may leave the screen.
+        let room = Room {
+            left: (env.work.x - crab / 4) as f64,
+            right: (env.work.right() - crab + crab / 4) as f64,
+            top: (env.work.y - crab * 3 / 8) as f64,
+            floor: (env.work.bottom() - crab) as f64,
+        };
+        let throwing = let_go && inner.cfg.throwing;
+        let landing = if throwing { inner.mover.throw(room, env.scale) } else { None };
+        let (x, y) = landing.unwrap_or(at);
+        inner.home = snap(&env, x, y, crab);
         inner.cfg.crab_pos = Some(inner.home);
         inner.cfg.save(&state.config_path);
         inner.wake();
@@ -490,7 +528,9 @@ fn motion(app: AppHandle) {
     let state = app.state::<AppState>();
     state.inner.lock().unwrap().motion = Some(std::thread::current());
 
-    let mut last = Instant::now();
+    let started = Instant::now();
+    let mut last = started;
+    let mut layout: Option<LayoutDto> = None;
     let mut bounds: Option<Rect> = None;
     let mut region: Vec<Rect> = Vec::new();
     let mut walk = WalkDto { mode: "still", facing_left: true };
@@ -506,18 +546,19 @@ fn motion(app: AppHandle) {
 
         // Decide everything under the lock, then act on the window without it: moving a window
         // waits for the UI thread, which may itself be waiting for this lock.
-        let (want_bounds, want_region, want_walk, want_gaze, want_shown) = {
+        let (want_bounds, want_region, want_walk, want_gaze, want_shown, want_layout) = {
             let mut guard = state.inner.lock().unwrap();
             let inner = &mut *guard;
             let mode = if let (Some(h), Some(c)) = (inner.held, cursor) {
                 let scale = platform::env_at(&window, c.0, c.1).scale;
-                inner.mover.carry_to(c.0 as f64 - h.0 * scale, c.1 as f64 - h.1 * scale);
+                let now = last.duration_since(started).as_secs_f64();
+                inner.mover.drag_to(c.0 as f64 - h.0 * scale, c.1 as f64 - h.1 * scale, now);
                 "carried"
             } else {
                 let env = env_for(&window, inner.home);
                 let room = (inner.home.0 - env.monitor.x) as f64;
                 // Stand still while the card is open, unless it still has to land.
-                let landed = inner.mover.rounded().1 == inner.home.1;
+                let landed = !inner.mover.flying() && inner.mover.rounded().1 == inner.home.1;
                 if inner.card.is_some() && landed {
                     "still"
                 } else {
@@ -525,19 +566,24 @@ fn motion(app: AppHandle) {
                         Mode::Still => "still",
                         Mode::Walk => "walk",
                         Mode::Fall => "fall",
+                        Mode::Thrown => "thrown",
+                        Mode::Hit => "hit",
+                        Mode::Skid => "skid",
+                        Mode::Dazed => "dazed",
                     }
                 }
             };
             let at = inner.mover.rounded();
-            let env = env_for(&window, if inner.held.is_some() { at } else { inner.home });
-            let (p, _) = compute(&env, inner);
-            let facing_left = if mode == "walk" { inner.mover.heading_left() } else { walk.facing_left };
+            let env = shape_env(&window, inner);
+            let (p, want_layout) = compute(&env, inner);
+            let facing_left = if matches!(mode, "walk" | "thrown" | "hit" | "skid") { inner.mover.heading_left() } else { walk.facing_left };
             (
                 Rect::new(at.0 - p.crab.0, at.1 - p.crab.1, p.size.0, p.size.1),
                 p.region,
                 WalkDto { mode, facing_left },
                 cursor.map(|c| gaze_at(at, inner.cfg.crab_size.px(), c, env.scale)).unwrap_or_default(),
                 inner.ui_ready && !inner.hidden_by_user && !inner.hidden_for_fullscreen,
+                want_layout,
             )
         };
 
@@ -548,6 +594,11 @@ fn motion(app: AppHandle) {
         if region != want_region {
             platform::set_region(&window, &want_region);
             region = want_region;
+        }
+        // The UI has to draw the crab where the window expects him, however that came to change.
+        if layout.as_ref() != Some(&want_layout) {
+            let _ = window.emit("layout", want_layout.clone());
+            layout = Some(want_layout);
         }
         if walk != want_walk {
             walk = want_walk;
@@ -608,6 +659,7 @@ pub fn run() {
             let mut inner = Inner {
                 cfg,
                 home: (0, 0),
+                spot: (0, 0),
                 mover: Mover::new((0, 0), 1),
                 card: None,
                 held: None,

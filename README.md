@@ -14,6 +14,10 @@ Scuttle is a fan project. It isn't made or endorsed by Anthropic. The idea came 
 
 If nothing's going on, he waves, blows bubbles, dances, or watches your mouse go past. Hover over him to pet him. You can also pick him up and put him somewhere else, and he'll remember the spot.
 
+Swing him and let go, and he flies. He tumbles through the air, smacks into the side of your screen if you threw him hard enough, and needs a second to stop seeing stars. You can catch him on the way down, too.
+
+<p align="center"><img src="docs/throw.gif" alt="The crab gets thrown across the screen, splats against the side, falls to the taskbar and sits there dizzy" width="480"></p>
+
 Leave him alone for a while and he goes to bed.
 
 <p align="center"><img src="docs/nap.gif" alt="The crab closes its eyes, naps under a patchwork quilt in a nightcap, then wakes up again" width="320"></p>
@@ -58,9 +62,9 @@ Windows will probably say it "protected your PC". That's because the app isn't c
 
 Click the gear on the card, or right-click the crab in your system tray and pick **Settings**.
 
-<p align="center"><img src="docs/settings.png" alt="The settings: crab size, walking, hiding during fullscreen videos, when to open the card, sounds, the Claude connections, colors and starting with Windows" width="360"></p>
+<p align="center"><img src="docs/settings.png" alt="The settings: crab size, walking, throwing, hiding during fullscreen videos, when to open the card, sounds, the Claude connections, colors and starting with Windows" width="360"></p>
 
-You can make him bigger, keep him in one spot, turn on a sound for when Claude needs you, stop the card from opening by itself, turn off Allow/Deny, or pick light or dark colors. Hiding him and quitting are in the tray menu.
+You can make him bigger, keep him in one spot, turn off throwing, turn on a sound for when Claude needs you, stop the card from opening by itself, turn off Allow/Deny, or pick light or dark colors. Hiding him and quitting are in the tray menu.
 
 ### What connecting changes
 
@@ -101,7 +105,7 @@ The window is React and TypeScript, and everything that talks to Windows is Rust
 
 - [`crabSprite.ts`](src/mascot/crabSprite.ts) has the crab itself. He's drawn in code from small pixel grids, so you can change him with a text editor.
 - [`crabMoves.ts`](src/mascot/crabMoves.ts) has all of his animations.
-- [`motion.rs`](src-tauri/src/motion.rs) handles walking, falling and gliding.
+- [`motion.rs`](src-tauri/src/motion.rs) handles walking, falling, gliding and getting thrown.
 - [`geometry.rs`](src-tauri/src/geometry.rs) works out where he stands and where the card goes.
 - [`platform.rs`](src-tauri/src/platform.rs) has the Windows calls: monitors, scaling, fullscreen apps.
 - [`SettingsCard.tsx`](src/components/SettingsCard.tsx) and [`config.rs`](src-tauri/src/config.rs) are the settings.

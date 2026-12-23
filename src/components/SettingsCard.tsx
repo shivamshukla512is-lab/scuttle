@@ -85,6 +85,7 @@ export const SettingsCard = forwardRef<HTMLDivElement, Props>(function SettingsC
         onChange={(v) => onSet("crabSize", v)}
       />
       <Switch label="Walk around while Claude works" on={s.wander} onChange={(v) => onSet("wander", v)} />
+      <Switch label="Let him fly when you throw him" on={s.throwing} onChange={(v) => onSet("throwing", v)} />
       <Switch label="Hide during fullscreen games and videos" on={s.hideInFullscreen} onChange={(v) => onSet("hideInFullscreen", v)} />
       <p className="links">
         <button className="link" onClick={onImport}>Import a character</button>

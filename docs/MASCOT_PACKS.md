@@ -25,6 +25,7 @@ A pack is a folder (or a `.zip` of one) with an image per state:
 
 - **Formats:** animated GIF, animated WebP, PNG, JPEG, or a **horizontal PNG sprite sheet** (frames side by side, all the same width).
 - **Only one file is required:** `idle` *or* `walk`. Any missing state falls back to `idle`, so a single GIF is a complete pack.
+- **Throwing:** there's nothing to draw. Scuttle spins your art in the air and squashes it against the side of the screen.
 - **Size:** the art is scaled to fit the mascot box (about 64 × 46 px), so small and square-ish works best. Max 10 MB per file.
 - **Walking direction:** draw your walk facing right. With `autoFlip` on (the default), Scuttle mirrors it when walking left.
 

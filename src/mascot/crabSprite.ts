@@ -75,6 +75,12 @@ export interface Pose {
   left: Claw;
   right: Claw;
   legs: Legs;
+  /** Turned clockwise about his middle, in radians, for tumbling through the air. */
+  turn: number;
+  /** Flat against a side of the screen: the left (-1) or right (1). */
+  splat: -1 | 0 | 1;
+  /** How much further the bump squashes him, from 0. */
+  squash: number;
   /** Step in the leg cycle. */
   step: number;
   bed: Bed | null;
@@ -93,6 +99,9 @@ export const REST: Pose = {
   left: { x: 0, y: 0, open: false },
   right: { x: 0, y: 0, open: false },
   legs: "stand",
+  turn: 0,
+  splat: 0,
+  squash: 0,
   step: 0,
   bed: null,
   prop: null,
@@ -109,6 +118,21 @@ const BODY = [
   ".osssssssssdddo.",
   "..ooddddddddoo..",
   "....oooooooo....",
+];
+
+/** The same shell with the wind knocked out of it. */
+const BODY_FLAT = [
+  "...oooooo...",
+  "..ohhsssso..",
+  ".ohssssssso.",
+  "ohhsssssssso",
+  "ohssssssssso",
+  "osssssssssso",
+  "osssssssssso",
+  "ossssssssddo",
+  ".ossssssddo.",
+  "..odddddoo..",
+  "...oooooo...",
 ];
 
 const CLAW_SHUT = [".oooo.", "ohsoso", "ohsoso", "osssdo", ".osdo.", "..oo.."];
@@ -308,6 +332,31 @@ function drawArm(plot: Plot, claw: Claw, top: number, left: boolean) {
   }
 }
 
+/** His middle, in art pixels: the point he tumbles about. */
+const MIDDLE = { x: ART_W / 2, y: 18 };
+/** Where the side of the screen is when he's splatted on the right one. The box hangs over it. */
+const WALL = 21;
+/** He's drawn here first when he has to be turned or squashed. */
+const scratch = document.createElement("canvas");
+
+/** Splatted on the right side of the screen. */
+function drawSplat(plot: Plot, pose: Pose) {
+  const x = WALL - 12;
+  // Legs and the far claw are still catching up.
+  [15, 18, 21].forEach((y, i) => {
+    const kick = (pose.step + i) % 2;
+    stamp(plot, ["oddd"], x - 3, y + kick);
+  });
+  stamp(plot, BODY_FLAT, x, 13);
+  drawEye(plot, pose, x, 9);
+  drawEye(plot, pose, x + 6, 9);
+  stamp(plot, ["rr"], x + 1, 18);
+  stamp(plot, ["rr"], x + 9, 18);
+  stamp(plot, MOUTHS[pose.mouth], x + 4, 18);
+  stamp(plot, CLAW_OPEN, WALL - 6, 3, true);
+  stamp(plot, CLAW_OPEN, x - 6, 8);
+}
+
 /** Draw a pose. `cell` is how many real screen pixels one art pixel covers. */
 export function drawCrab(ctx: CanvasRenderingContext2D, pose: Pose, cell: number) {
   const { width, height } = ctx.canvas;
@@ -319,6 +368,39 @@ export function drawCrab(ctx: CanvasRenderingContext2D, pose: Pose, cell: number
     ctx.fillStyle = c;
     ctx.fillRect(ox + Math.round(x * cell), oy + Math.round(y * cell), cell, cell);
   };
+  if (pose.splat || pose.turn) {
+    scratch.width = width;
+    scratch.height = height;
+    const loose = scratch.getContext("2d")!;
+    const plot: Plot = (x, y, c) => {
+      loose.fillStyle = c;
+      loose.fillRect(ox + Math.round(x * cell), oy + Math.round(y * cell), cell, cell);
+    };
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    if (pose.splat) {
+      drawSplat(plot, pose);
+      if (pose.splat < 0) {
+        ctx.translate(width, 0);
+        ctx.scale(-1, 1);
+      }
+      // Pinned to the wall by his cheek.
+      const y = oy + MIDDLE.y * cell;
+      ctx.translate(width * 0.75, y);
+      ctx.scale(1 - pose.squash, 1 + pose.squash * 0.5);
+      ctx.translate(-(ox + WALL * cell), -y);
+    } else {
+      drawCrab(loose, { ...pose, turn: 0, y: 0, effects: [] }, cell);
+      const [x, y] = [ox + MIDDLE.x * cell, oy + MIDDLE.y * cell];
+      ctx.translate(x, y + Math.round(pose.y * cell));
+      ctx.rotate(pose.turn);
+      ctx.translate(-x, -y);
+    }
+    ctx.drawImage(scratch, 0, 0);
+    ctx.restore();
+    for (const e of pose.effects) stamp(rect, EFFECTS[e.art], e.x, e.y);
+    return;
+  }
   const crab: Plot = (x, y, c) => rect(x + pose.x, y + pose.y, c);
 
   const bed = pose.bed;

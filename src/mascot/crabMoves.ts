@@ -324,6 +324,10 @@ export interface Scene {
   /** Seconds since this mood began. */
   t: number;
   walk: Walk;
+  /** Seconds he's been moving this way. */
+  moved: number;
+  /** How far round he's tumbled, in radians. */
+  turn: number;
   gaze: Gaze;
   /** The idle act being performed, if any, and how far through it is (0 to 1). */
   act: { name: string; p: number } | null;
@@ -338,6 +342,40 @@ export interface Scene {
 /** The pose for this instant. Being carried beats walking, which beats the mood. */
 export function poseFor(s: Scene): Pose {
   const { state, t, walk, gaze } = s;
+  if (walk.mode === "thrown") {
+    return {
+      ...REST,
+      legs: "dangle",
+      step: every(t, 0.08),
+      // Curled up into a ball, a little higher so his corners clear the bottom of the box.
+      y: -2 * ramp(s.moved, 0, 0.12),
+      turn: s.turn,
+      eyes: "wide",
+      mouth: "grin",
+      left: claw(4, 1),
+      right: claw(4, 1),
+    };
+  }
+  if (walk.mode === "hit") {
+    const away = walk.facingLeft ? 1 : -1;
+    const from = walk.facingLeft ? 5 : 20;
+    const fly = Math.min(1, s.moved / 0.24);
+    return {
+      ...REST,
+      splat: walk.facingLeft ? -1 : 1,
+      // Squashes, springs back, and settles.
+      squash: 0.4 * Math.exp(-14 * s.moved) * Math.cos(32 * s.moved),
+      step: every(t, 0.07),
+      eyes: "dizzy",
+      mouth: "oh",
+      // Knocked loose by the bump.
+      effects: [
+        { art: "star", x: from + away * (12 + 6 * fly) - 1, y: 4 - 4 * fly },
+        { art: "twinkle", x: from + away * (15 + 5 * fly), y: 10 - 3 * fly },
+        { art: "star", x: from + away * (14 + 5 * fly) - 1, y: 21 + 2 * fly },
+      ],
+    };
+  }
   if (walk.mode === "carried" || walk.mode === "fall") {
     return {
       ...REST,
@@ -349,11 +387,12 @@ export function poseFor(s: Scene): Pose {
       right: claw(1, -8 - Math.sin(t * 18) * 0.7, true),
     };
   }
-  if (s.landed < 0.4) {
+  if (s.landed < (walk.mode === "skid" ? 0.12 : 0.4)) {
     // Lands with a squash and kicks up a little dust.
     const p = s.landed / 0.4;
     return {
       ...REST,
+      turn: s.turn,
       squat: p < 0.45 ? 2 : 2 * (1 - ramp(p, 0.45, 1)),
       eyes: p < 0.6 ? "closed" : "open",
       left: claw(0, 2 * (1 - p)),
@@ -364,6 +403,23 @@ export function poseFor(s: Scene): Pose {
       ],
     };
   }
+  if (walk.mode === "skid") {
+    // Heels dug in, leaning back, dust flying up in front.
+    const ahead = walk.facingLeft ? -1 : 1;
+    const p = (t % 0.2) / 0.2;
+    return {
+      ...REST,
+      turn: s.turn,
+      x: -ahead,
+      squat: 1.5,
+      look: { x: ahead, y: 0 },
+      mouth: "wobble",
+      left: claw(0, -5, true),
+      right: claw(0, -5, true),
+      effects: [{ art: p < 0.5 ? "dustBig" : "dust", x: (walk.facingLeft ? 0 : 23) + ahead * p, y: 24 - 3 * p }],
+    };
+  }
+  if (walk.mode === "dazed") return { ...REST, ...MOODS.error(s.moved), prop: null };
   if (s.woke < WAKING && walk.mode === "still" && state !== "sleeping") return wakingUp(s.woke);
   if (walk.mode === "walk") {
     const step = every(t, 0.09);
@@ -408,6 +464,29 @@ export function poseFor(s: Scene): Pose {
   if (s.act) return { ...pose, ...ACTS[s.act.name].pose(s.act.p) };
   return { ...pose, look: gaze };
 }
+
+/** A tumble in progress. Keeps its angle when he bounces and turns the other way. */
+export class Tumble {
+  private turn = 0;
+  private last = 0;
+
+  step(walk: Walk, t: number): number {
+    const dt = Math.min(0.1, t - this.last);
+    this.last = t;
+    if (walk.mode === "thrown") {
+      this.turn += (walk.facingLeft ? -1 : 1) * SPIN * dt;
+    } else if (walk.mode === "skid" || walk.mode === "still") {
+      // Lands on his feet: the shortest way round, quickly.
+      const rest = Math.atan2(Math.sin(this.turn), Math.cos(this.turn)) * Math.exp(-28 * dt);
+      this.turn = Math.abs(rest) < 0.05 ? 0 : rest;
+    } else {
+      this.turn = 0;
+    }
+    return this.turn;
+  }
+}
+/** Radians per second. */
+const SPIN = 13;
 
 /** Eases claws and body from one pose to the next, so changing moods never snaps. */
 export class Smoother {

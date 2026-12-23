@@ -55,11 +55,11 @@ const PREVIEW_LIVE: LiveDto = {
 /** Used until Rust answers, and in the browser preview so the card can be designed without it. */
 const INITIAL: Layout = {
   expanded: false, growUp: true, growLeft: true,
-  crabX: 14 + CARD_W - 64, crabY: IN_TAURI ? 0 : 700, crabSize: 64, cardMaxH: 680,
+  crabX: 14 + CARD_W - 64, crabY: IN_TAURI ? 0 : 730, crabSize: 64, cardMaxH: 710,
 };
 const INITIAL_SETTINGS: Settings = {
   autoPeek: true, activeMascot: "crab", debug: !IN_TAURI, approvals: true, followApp: true,
-  crabSize: "small", wander: true, theme: "auto", sound: "off", limitWarnings: true, hideInFullscreen: true,
+  crabSize: "small", wander: true, throwing: true, theme: "auto", sound: "off", limitWarnings: true, hideInFullscreen: true,
   claudeConnected: true, startWithWindows: false, mascots: [{ id: "crab", name: "Scuttle the crab" }], version: IN_TAURI ? "" : "dev",
 };
 
@@ -294,7 +294,7 @@ export default function App() {
     const d = drag.current;
     drag.current = null;
     if (!d) return;
-    if (d.dragging) invoke<Layout>("drag_end").then(setLayout);
+    if (d.dragging) invoke<Layout>("drag_end", { letGo: !cancelled }).then(setLayout);
     else if (!cancelled) {
       peeked.current = false;
       setWantOpen((o) => !o);
