@@ -112,12 +112,13 @@ interface Props {
   onUnqueue: (index: number, task: string) => void;
   /** Copy a lined-up message and open the Claude app to paste it. */
   onCopy: (index: number, task: string) => void;
+  onOpenApp: () => void;
   onDebugState: (s: MascotState | null) => void;
   onDebugApproval: () => void;
 }
 
 export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
-  { state, live, session: s, onSelect, overridden, approval, waiting, debug, growUp, style, onConnect, onDecide, onDismissApproval, draft, onDraft, onQueue, onUnqueue, onCopy, onDebugState, onDebugApproval },
+  { state, live, session: s, onSelect, overridden, approval, waiting, debug, growUp, style, onConnect, onDecide, onDismissApproval, draft, onDraft, onQueue, onUnqueue, onCopy, onOpenApp, onDebugState, onDebugApproval },
   ref,
 ) {
   const secondsLeft = useCountdown(approval?.approvalId ? approval.expiresMs : null);
@@ -244,7 +245,14 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
       )}
 
       {s?.app && s.state === "waiting" && !overridden && (
-        <p className="quiet">Claude is asking permission. Answer it in the Claude app.</p>
+        <section className="ask live">
+          <p className="ask-title">Claude needs an answer from you</p>
+          <div className="actions">
+            <button className="btn primary" onClick={onOpenApp}>
+              Open Claude
+            </button>
+          </div>
+        </section>
       )}
 
       {approval && (
@@ -306,7 +314,7 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
                 <li key={`${i}:${task}`}>
                   <span title={task}>{task}</span>
                   {s.app && !busy && (
-                    <button className="link" title="Copies it and opens the Claude app" onClick={() => onCopy(i, task)}>
+                    <button className="btn" title="Copies it and opens the Claude app" onClick={() => onCopy(i, task)}>
                       Copy
                     </button>
                   )}
@@ -319,7 +327,7 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
           )}
           {s.app ? (
             <p className="quiet small">
-              {busy ? "When Claude is done, copy it from here and paste it in." : "Claude is done. Copy this, then paste it in the chat."}
+              {busy ? "Scuttle can't send this for you. When Claude is done, copy it from here." : "Claude is done. Press Copy, then paste it in the chat."}
             </p>
           ) : (
             !busy && <p className="quiet small">Claude is idle. This starts after its next reply.</p>

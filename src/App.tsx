@@ -35,7 +35,7 @@ const PREVIEW_SESSIONS = [
       detail: "git add -A && git commit -m \"Add the quiz page\"\nnpm run build -- --mode production --base /homework-helper/\nrm -rf old-build",
     }],
   }),
-  previewSession("the Claude app", { app: true, state: "idle", queued: ["Now make the crab a pirate"] }),
+  previewSession("the Claude app", { app: true, state: "waiting", queued: ["Now make the crab a pirate"] }),
   previewSession("robot-arm", { state: "idle", said: "The gripper now closes at half speed, and all 12 tests pass." }),
 ];
 const PREVIEW_LIVE: LiveDto = {
@@ -306,11 +306,15 @@ export default function App() {
     if (IN_TAURI) invoke("unqueue_task", { session: sessionId, index, task });
   };
 
+  const openApp = () => {
+    if (IN_TAURI) invoke("open_claude_app");
+  };
+
   /** Regular chats can't be handed a message, so put it on the clipboard and open the app. */
   const onCopy = async (index: number, task: string) => {
     await navigator.clipboard.writeText(task);
     onUnqueue(index, task);
-    if (IN_TAURI) invoke("open_claude_app");
+    openApp();
   };
 
   const onConnect = async () => {
@@ -366,6 +370,7 @@ export default function App() {
           onQueue={onQueue}
           onUnqueue={onUnqueue}
           onCopy={onCopy}
+          onOpenApp={openApp}
           onDismissApproval={() => {
             if (fakeApproval) setFakeApproval(false);
             else if (ask) setHidden((h) => [...h.slice(-50), ask.id]);

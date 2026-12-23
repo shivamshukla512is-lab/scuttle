@@ -2,7 +2,7 @@
 //!
 //! Windows' accessibility tree (what screen readers use) says which buttons a window is showing.
 //! While Claude is replying, the app shows a Stop button; that's all we need. We look at button
-//! names and the page's address, never at the conversation, and nothing leaves this computer.
+//! names, the label on a question's answer box and the page's address, never at the conversation, and nothing leaves this computer.
 //! The Code tab runs Claude Code, so `live.rs` already hears from it through hooks.
 
 use crate::claude::Session;
@@ -27,6 +27,8 @@ pub struct Glance {
     /// Claude is asking permission for something: it offers both Allow and Deny.
     pub allow: bool,
     pub deny: bool,
+    /// Claude asked a multiple-choice question and is waiting for the answer.
+    pub question: bool,
     /// A project page lists threads that are still working.
     pub threads: bool,
     /// The page it was seen on.
@@ -47,6 +49,11 @@ pub fn is_deny_button(name: &str) -> bool {
     name.trim() == "Deny"
 }
 
+/// The box for typing your own answer, under the choices of a question. It's gone once you answer.
+pub fn is_answer_box(name: &str) -> bool {
+    name.trim() == "Something else"
+}
+
 /// The "Working · 3" heading over a project's busy threads.
 pub fn is_working_heading(name: &str) -> bool {
     let Some(rest) = name.trim().strip_prefix("Working") else { return false };
@@ -65,7 +72,7 @@ pub struct Follower {
 impl Follower {
     /// The state to show now, or `None` when there's nothing new to say.
     pub fn step(&mut self, g: &Glance) -> Option<&'static str> {
-        let asking = g.allow && g.deny;
+        let asking = g.question || (g.allow && g.deny);
         if asking || g.replying || g.threads {
             self.busy = true;
             self.misses = 0;
@@ -135,7 +142,7 @@ pub use imp::bring_forward;
 
 #[cfg(windows)]
 mod imp {
-    use super::{is_allow_button, is_deny_button, is_stop_button, is_working_heading, Glance};
+    use super::{is_allow_button, is_answer_box, is_deny_button, is_stop_button, is_working_heading, Glance};
     use windows::core::{BOOL, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
     use windows::Win32::System::Com::{
@@ -147,7 +154,7 @@ mod imp {
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationCondition,
         TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId,
-        UIA_DocumentControlTypeId, UIA_NamePropertyId, UIA_ValueValuePropertyId,
+        UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_NamePropertyId, UIA_ValueValuePropertyId,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
@@ -172,7 +179,8 @@ mod imp {
                 let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
                 let button = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &UIA_ButtonControlTypeId.0.into())?;
                 let page = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &UIA_DocumentControlTypeId.0.into())?;
-                let wanted = uia.CreateOrCondition(&button, &page)?;
+                let edit = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &UIA_EditControlTypeId.0.into())?;
+                let wanted = uia.CreateOrCondition(&uia.CreateOrCondition(&button, &page)?, &edit)?;
                 // Fetch everything in one go, so a look costs the Claude app next to nothing.
                 let cache = uia.CreateCacheRequest()?;
                 cache.AddProperty(UIA_ControlTypePropertyId)?;
@@ -198,7 +206,10 @@ mod imp {
                 let found = root.FindAllBuildCache(TreeScope_Descendants, &self.wanted, &self.cache)?;
                 for i in 0..found.Length()? {
                     let el = found.GetElement(i)?;
-                    if el.CachedControlType()? == UIA_DocumentControlTypeId {
+                    let kind = el.CachedControlType()?;
+                    if kind == UIA_EditControlTypeId {
+                        g.question |= is_answer_box(&el.CachedName()?.to_string());
+                    } else if kind == UIA_DocumentControlTypeId {
                         let address = el.GetCachedPropertyValue(UIA_ValueValuePropertyId)?.to_string();
                         if address.starts_with("https://") {
                             g.page.push_str(&address);
@@ -346,6 +357,17 @@ mod tests {
         // One of the two on its own could be anything
         let mut f = Follower::default();
         assert_eq!(f.step(&Glance { deny: true, ..at("/chat/1", false) }), None);
+    }
+
+    #[test]
+    fn a_question_needs_you() {
+        let mut f = Follower::default();
+        f.step(&at("/chat/1", true));
+        assert_eq!(f.step(&Glance { question: true, ..at("/chat/1", false) }), Some("waiting"));
+        // Answered, and Claude carries on
+        assert_eq!(f.step(&at("/chat/1", true)), Some("thinking"));
+        assert!(is_answer_box("Something else"));
+        assert!(!is_answer_box("Write a message"));
     }
 
     #[test]

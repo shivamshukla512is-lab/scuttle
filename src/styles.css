@@ -326,8 +326,11 @@ body,
 }
 .next li {
   display: flex;
+  align-items: center;
   gap: 12px;
 }
+.next li span { flex: 1; }
+.next li + li { margin-top: 6px; }
 .next li span {
   overflow: hidden;
   text-overflow: ellipsis;
