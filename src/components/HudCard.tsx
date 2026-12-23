@@ -243,7 +243,7 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
         </div>
       )}
 
-      {s?.app && state === "waiting" && !overridden && (
+      {s?.app && s.state === "waiting" && !overridden && (
         <p className="quiet">Claude is asking permission. Answer it in the Claude app.</p>
       )}
 
