@@ -1,0 +1,13 @@
+PASS app starts 
+PASS screen [1024,768,720,1]
+PASS found him [742,701]
+PASS gentle drop stays put, mid-screen ["carried still",[582,315]]
+PASS hard throw left carried thrown hitL fall skid dazed still
+PASS on the taskbar [735,656]
+PASS he is where the save says [[767,701],[735,656]]
+PASS hard throw right carried thrown hitR fall skid skid dazed still
+PASS a toss just lands carried thrown fall skid still
+PASS card waits for the landing [false,true,"carried thrown hitL","carried thrown hitL fall skid"]
+PASS switch is on 
+PASS switch saved 
+PASS switched off, he stays where he's let go carried still
