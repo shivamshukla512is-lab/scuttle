@@ -1,16 +1,21 @@
 const { spawn, execSync } = require("child_process");
 const { chromium } = require("playwright-core");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const out = []; let bad = 0;
+const out = []; let bad = 0, lastErr = "";
 const check = (name, ok, extra = "") => { out.push(`${ok ? "PASS" : "FAIL"} ${name} ${extra}`); if (!ok) bad++; };
 const post = async (path, body) => (await fetch("http://127.0.0.1:47821/scuttle/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).text();
 const ev = (session_id, hook_event_name, more = {}) => post("hook", { session_id, hook_event_name, cwd: "C:\\work\\" + session_id, ...more });
 const perm = (sid, agent_id, command) => ev(sid, "PermissionRequest", { agent_id, tool_name: "Bash", tool_input: { command } });
-async function until(f, ms = 8000) { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return true; } catch {} await sleep(50); } return false; }
+async function until(f, ms = 8000) { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return true; } catch (e) { lastErr = String(e).slice(0, 500); } await sleep(50); } return false; }
 (async () => {
   const app = spawn("src-tauri/target/release/scuttle.exe", [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333" }, stdio: "ignore" });
+  let exit = "running"; app.on("exit", (c, sig) => (exit = `exited ${c} ${sig}`)); app.on("error", (e) => (exit = String(e)));
   try {
-    let b; check("app starts", await until(async () => (b = await chromium.connectOverCDP("http://127.0.0.1:9333")), 40000));
+    let b; check("app starts", await until(async () => (b = await chromium.connectOverCDP("http://127.0.0.1:9333")), 40000), exit + " | " + lastErr);
+    if (!b) {
+      let info = ""; for (const c of ["dir /b src-tauri\\target\\release\\*.exe", "netstat -ano | findstr \"9333 47821\"", "tasklist | findstr /i \"scuttle webview\"", "wmic process where \"name='msedgewebview2.exe'\" get commandline"]) { try { info += execSync(c).toString().slice(0, 700) + " ## "; } catch (e) { info += "none ## "; } }
+      check("diagnostics", false, info.replace(/\r?\n/g, " / "));
+    }
     const page = b.contexts()[0].pages()[0];
     page.on("pageerror", (e) => check("no page errors", false, e.message));
     await sleep(3000);
