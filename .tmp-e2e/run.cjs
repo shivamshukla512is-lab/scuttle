@@ -20,6 +20,7 @@ async function until(f, ms = 8000) { const t = Date.now(); while (Date.now() - t
     if (!found) { check("page found", false, JSON.stringify(await (await fetch("http://127.0.0.1:9333/json")).json()).slice(0, 800) + lastErr); throw "no page"; }
     page.on("pageerror", (e) => check("no page errors", false, e.message));
     await sleep(3000);
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("connect_claude"));
     await ev("alpha", "UserPromptSubmit"); await ev("alpha", "PreToolUse", { tool_name: "Edit", tool_input: { file_path: "C:\\work\\alpha\\main.py" } });
     await ev("beta", "UserPromptSubmit"); await ev("beta", "Stop", { last_assistant_message: "## All **done** here\n\nMore." });
     const long = "echo start\n" + "x".repeat(3000) + "\necho LAST_PART";
