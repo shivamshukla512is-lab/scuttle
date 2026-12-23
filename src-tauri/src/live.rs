@@ -263,12 +263,13 @@ pub fn decide(live: &Live, id: &str, d: Decision) -> bool {
     }
 }
 
-/// Line up a task for when Claude finishes. Returns false if there's no such session or no room.
+/// Line up a task for when Claude finishes. Returns false if there's no such session or no
+/// room, or if it's a regular chat in the desktop app, which we have no way to send anything to.
 pub fn queue_task(live: &Live, session: &str, task: &str) -> bool {
     let task = task.trim();
     let mut inner = live.inner.lock().unwrap();
     let Some(s) = inner.sessions.get_mut(session) else { return false };
-    if task.is_empty() || task.chars().count() > MAX_TASK_CHARS || s.queued.len() >= MAX_QUEUED {
+    if s.app || task.is_empty() || task.chars().count() > MAX_TASK_CHARS || s.queued.len() >= MAX_QUEUED {
         return false;
     }
     s.queued.push(task.into());

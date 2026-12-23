@@ -36,7 +36,7 @@ const PREVIEW_SESSIONS = [
       detail: "git add -A && git commit -m \"Add the quiz page\"\nnpm run build -- --mode production --base /homework-helper/\nrm -rf old-build",
     }],
   }),
-  previewSession("Crab story with 12 legs", { app: true, state: "waiting", queued: ["Now make the crab a pirate"] }),
+  previewSession("Crab story with 12 legs", { app: true, state: "waiting" }),
   previewSession("robot-arm", { state: "idle", said: "The gripper now closes at half speed, and all 12 tests pass." }),
 ];
 const PREVIEW_LIVE: LiveDto = {
@@ -219,21 +219,6 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [state]);
 
-  // A chat in the desktop app finished and you have a next message ready: show it.
-  const chat = sessions.find((s) => s.app);
-  const chatDone = chat?.state === "done" && chat.queued.length > 0;
-  useEffect(() => {
-    if (!IN_TAURI || !chatDone || !settings.autoPeek) return;
-    setWantOpen((open) => {
-      if (open) return true;
-      setShownId(chat!.id);
-      window.setTimeout(() => {
-        if (!document.hasFocus() && stateRef.current !== "waiting") setWantOpen(false);
-      }, WARNING_MS);
-      return true;
-    });
-  }, [chatDone, settings.autoPeek]);
-
   // Peek once per limit window when it's about to run out.
   const warned = useRef({ fiveHour: 0, sevenDay: 0 });
   const stateRef = useRef(state);
@@ -345,13 +330,6 @@ export default function App() {
     if (IN_TAURI) invoke("open_claude_app");
   };
 
-  /** Regular chats can't be handed a message, so put it on the clipboard and open the app. */
-  const onCopy = async (index: number, task: string) => {
-    await navigator.clipboard.writeText(task);
-    onUnqueue(index, task);
-    openApp();
-  };
-
   /** Show the change right away, then let Rust save it. If it can't, say so and go back. */
   const change = async (patch: Partial<Settings>, command: string, args?: Record<string, unknown>) => {
     const before = settings;
@@ -436,7 +414,6 @@ export default function App() {
           onDraft={(text) => setDraft(sessionId, text)}
           onQueue={onQueue}
           onUnqueue={onUnqueue}
-          onCopy={onCopy}
           onOpenApp={openApp}
           onDismissApproval={() => {
             if (fakeApproval) setFakeApproval(false);

@@ -114,15 +114,13 @@ interface Props {
   onDraft: (text: string) => void;
   onQueue: () => void;
   onUnqueue: (index: number, task: string) => void;
-  /** Copy a lined-up message and open the Claude app to paste it. */
-  onCopy: (index: number, task: string) => void;
   onOpenApp: () => void;
   onDebugState: (s: MascotState | null) => void;
   onDebugApproval: () => void;
 }
 
 export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
-  { state, live, session: s, onSelect, overridden, approval, waiting, debug, growUp, style, error, onConnect, onSettings, onDecide, onDismissApproval, draft, onDraft, onQueue, onUnqueue, onCopy, onOpenApp, onDebugState, onDebugApproval },
+  { state, live, session: s, onSelect, overridden, approval, waiting, debug, growUp, style, error, onConnect, onSettings, onDecide, onDismissApproval, draft, onDraft, onQueue, onUnqueue, onOpenApp, onDebugState, onDebugApproval },
   ref,
 ) {
   const secondsLeft = useCountdown(approval?.approvalId ? approval.expiresMs : null);
@@ -146,8 +144,8 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
   const queued = s?.queued ?? [];
   const busy = s?.state === "thinking" || s?.state === "working" || s?.state === "waiting";
   // Only offered while Claude is busy: a task can only be handed over when it finishes something.
-  // The desktop app can't be handed anything, so there we keep your next message ready to paste.
-  const canQueue = busy && (!!s?.app || (!!live?.connected && !!s?.hooked));
+  // The desktop app's regular chats can't be handed anything at all.
+  const canQueue = busy && !s?.app && !!live?.connected && !!s?.hooked;
 
   const mood = overridden || !s ? state : s.state;
   const headline = HEADLINE[mood] + (s?.project ? ` in ${s.project}` : "");
@@ -311,17 +309,12 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
 
       {s && (canQueue || queued.length > 0) && (
         <section className="next" key={s.id /* a session switch must not redirect typing */}>
-          <p className="next-title">Up next{s.project && !s.app ? ` in ${s.project}` : ""}</p>
+          <p className="next-title">Up next{s.project ? ` in ${s.project}` : ""}</p>
           {queued.length > 0 && (
             <ol>
               {queued.map((task, i) => (
                 <li key={`${i}:${task}`}>
                   <span title={task}>{task}</span>
-                  {s.app && !busy && (
-                    <button className="btn" title="Copies it and opens the Claude app" onClick={() => onCopy(i, task)}>
-                      Copy
-                    </button>
-                  )}
                   <button className="link" aria-label={`Remove: ${task}`} onClick={() => onUnqueue(i, task)}>
                     Remove
                   </button>
@@ -329,13 +322,7 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
               ))}
             </ol>
           )}
-          {s.app ? (
-            <p className="quiet small">
-              {busy ? "Scuttle can't send this for you. When Claude is done, copy it from here." : "Claude is done. Press Copy, then paste it in the chat."}
-            </p>
-          ) : (
-            !busy && <p className="quiet small">Claude is idle. This starts after its next reply.</p>
-          )}
+          {!busy && <p className="quiet small">Claude is idle. This starts after its next reply.</p>}
           {canQueue && queued.length < MAX_QUEUED && (
             <form
               onSubmit={(e) => {
@@ -346,7 +333,7 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
               <input
                 value={draft}
                 maxLength={MAX_TASK_CHARS}
-                placeholder={s.app ? "Your next message to Claude" : "What should Claude do after this?"}
+                placeholder="What should Claude do after this?"
                 aria-label="Next task"
                 onChange={(e) => onDraft(e.target.value)}
               />

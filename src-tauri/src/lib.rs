@@ -287,7 +287,7 @@ fn unqueue_task(app: AppHandle, session: String, index: usize, task: String) -> 
     ok
 }
 
-/// Bring the Claude desktop app forward, so the user can paste the message Scuttle just copied.
+/// Bring the Claude desktop app forward, so the user can answer it.
 #[tauri::command]
 fn open_claude_app() {
     desktop::bring_forward();

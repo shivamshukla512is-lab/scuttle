@@ -40,7 +40,7 @@ It should work in every language the Claude app comes in, though we've only trie
 
 There are some limits. Scuttle can only see the chat you have open, so if you switch away mid-reply it won't know when that reply is done. It can't see a minimized window either. The crab keeps doing what it was doing for about two minutes, then rests, and it catches up when you bring the app back.
 
-You can still line up your next message while Claude is replying. Scuttle can't send it for you, so when the reply is done the card pops up with a **Copy** button that copies it and opens the Claude app.
+Up next doesn't work in regular chats, because Scuttle has no way to send a message there.
 
 ### Usage
 
