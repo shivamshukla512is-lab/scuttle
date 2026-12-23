@@ -95,6 +95,8 @@ export interface LiveSession {
   queued: string[];
   /** False = no hooks yet, the state is a guess from the transcript. */
   hooked: boolean;
+  /** The Claude desktop app, not a Claude Code session: a state, but no numbers. */
+  app: boolean;
   updatedMs: number;
 }
 
@@ -103,6 +105,8 @@ export interface Usage {
   fiveHourResets: number | null;
   sevenDayUsed: number | null;
   sevenDayResets: number | null;
+  /** When Claude Code reported these (ms since epoch). */
+  asOfMs: number;
 }
 
 /** Where a limit is heading at the recent pace. */

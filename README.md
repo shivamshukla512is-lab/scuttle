@@ -30,7 +30,21 @@ Click the crab to open it.
 - **Allow or Deny.** If Claude wants to run something, you see the whole command, however long, and can answer from the card. If several ask at once, you answer them one after another. After 30 seconds without a click, Claude Code asks you itself like it normally would. Scuttle never approves anything on its own.
 - **Up next.** Type the next task while Claude is still busy, and Scuttle hands it over when the current one finishes. You can line up five.
 
-Usage and limits only show up if you're on a Pro or Max plan and running Claude Code in a terminal.
+### If you use the Claude desktop app
+
+Sessions in the app's Code tab work like the ones in a terminal.
+
+Regular chats work differently, because the app doesn't tell other programs about them. Scuttle uses Windows' accessibility features, the ones screen readers rely on, to check whether Claude's Stop button is showing. If it is, Claude is still replying. If Claude asks you a question or needs permission for something, the crab waves you over, but you answer in the app. It uses the names of buttons and boxes, plus the page's title and address so the card can say which chat it means. It doesn't use your conversation, and nothing leaves your computer. To turn it off, untick **Follow the Claude desktop app** in the tray menu.
+
+It should work in every language the Claude app comes in, though we've only tried English.
+
+There are some limits. Scuttle can only see the chat you have open, so if you switch away mid-reply it won't know when that reply is done. It can't see a minimized window either. The crab keeps doing what it was doing for about two minutes, then rests, and it catches up when you bring the app back.
+
+You can still line up your next message while Claude is replying. Scuttle can't send it for you, so when the reply is done the card pops up with a **Copy** button that copies it and opens the Claude app.
+
+### Usage
+
+Usage and limits need a Pro or Max plan, and Claude Code installed and signed in. They cover regular chats too. If you're not using Claude Code in a terminal, Scuttle asks it for the numbers every few minutes with its `/usage` command, which doesn't use up any of your limit.
 
 ## Install
 
@@ -38,7 +52,7 @@ Get `Scuttle_x.y.z_x64-setup.exe` from [Releases](../../releases) and run it. It
 
 Then right-click the crab in your system tray and pick **Connected to Claude Code**.
 
-> **The download is a bit behind.** The latest release is still v0.1.0, which has the old crab and doesn't have the limit forecast or Up next. Until there's a new release, you'll need to [build it yourself](#build-it-yourself) to get those.
+> **The download is a bit behind.** The latest release is still v0.1.0, which has the old crab and doesn't have the limit forecast, Up next or regular chats. Until there's a new release, you'll need to [build it yourself](#build-it-yourself) to get those.
 
 Windows will probably say it "protected your PC". That's because the app isn't code-signed, which costs money. Click **More info**, then **Run anyway**. Some antivirus apps don't like new unsigned programs either. Trend Micro, for example, blocked a fresh build of Scuttle until we clicked **Open File** in its popup. All the code is here if you want to read it first.
 
@@ -87,6 +101,7 @@ The window is React and TypeScript, and everything that talks to Windows is Rust
 - [`geometry.rs`](src-tauri/src/geometry.rs) works out where he stands and where the card goes.
 - [`platform.rs`](src-tauri/src/platform.rs) has the Windows calls: monitors, scaling, fullscreen apps.
 - [`live.rs`](src-tauri/src/live.rs) listens to Claude Code and handles permissions and Up next.
+- [`desktop.rs`](src-tauri/src/desktop.rs) keeps an eye on the Claude desktop app.
 - [`forecast.rs`](src-tauri/src/forecast.rs) does the limit math.
 
 To run the Rust tests, use `cargo test --lib` inside `src-tauri`. The original design notes are in [PLAN.md](PLAN.md).

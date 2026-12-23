@@ -53,6 +53,9 @@ function forecastText(name: string, used: number | null | undefined, f: Forecast
 const MAX_QUEUED = 5;
 const MAX_TASK_CHARS = 4000;
 
+/** Usage older than this gets a time next to it. */
+const OLD_USAGE_MS = 10 * 60 * 1000;
+
 const toneFor = (pct: number) => (pct >= 90 ? "danger" : pct >= 75 ? "warn" : undefined);
 
 /** Seconds until Scuttle hands a held permission request back to Claude Code. */
@@ -107,12 +110,15 @@ interface Props {
   onDraft: (text: string) => void;
   onQueue: () => void;
   onUnqueue: (index: number, task: string) => void;
+  /** Copy a lined-up message and open the Claude app to paste it. */
+  onCopy: (index: number, task: string) => void;
+  onOpenApp: () => void;
   onDebugState: (s: MascotState | null) => void;
   onDebugApproval: () => void;
 }
 
 export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
-  { state, live, session: s, onSelect, overridden, approval, waiting, debug, growUp, style, onConnect, onDecide, onDismissApproval, draft, onDraft, onQueue, onUnqueue, onDebugState, onDebugApproval },
+  { state, live, session: s, onSelect, overridden, approval, waiting, debug, growUp, style, onConnect, onDecide, onDismissApproval, draft, onDraft, onQueue, onUnqueue, onCopy, onOpenApp, onDebugState, onDebugApproval },
   ref,
 ) {
   const secondsLeft = useCountdown(approval?.approvalId ? approval.expiresMs : null);
@@ -131,10 +137,13 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
     { text: forecastText("weekly", u?.sevenDayUsed, live?.sevenDayForecast), warn: live?.sevenDayForecast?.warn },
   ].filter((f) => f.text);
 
+  const oldSince = !!u?.asOfMs && Date.now() - u.asOfMs > OLD_USAGE_MS;
+
   const queued = s?.queued ?? [];
   const busy = s?.state === "thinking" || s?.state === "working" || s?.state === "waiting";
   // Only offered while Claude is busy: a task can only be handed over when it finishes something.
-  const canQueue = !!live?.connected && !!s?.hooked && busy;
+  // The desktop app can't be handed anything, so there we keep your next message ready to paste.
+  const canQueue = busy && (!!s?.app || (!!live?.connected && !!s?.hooked));
 
   const mood = overridden || !s ? state : s.state;
   const headline = HEADLINE[mood] + (s?.project ? ` in ${s.project}` : "");
@@ -152,20 +161,24 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
 
       {s ? (
         <dl className="rows">
-          <dt>Context</dt>
-          {max ? (
+          {!s.app && (
             <>
-              <dd className="bar-cell">
-                <PixelBar pct={ctxPct} tone={toneFor(ctxPct)} />
-              </dd>
-              <dd className="num">
-                {fmtTokens(used)} of {fmtTokens(max)}
-              </dd>
+              <dt>Context</dt>
+              {max ? (
+                <>
+                  <dd className="bar-cell">
+                    <PixelBar pct={ctxPct} tone={toneFor(ctxPct)} />
+                  </dd>
+                  <dd className="num">
+                    {fmtTokens(used)} of {fmtTokens(max)}
+                  </dd>
+                </>
+              ) : (
+                <dd className="num wide" title="Claude Code reports the window size after its next reply">
+                  {fmtTokens(used)} used
+                </dd>
+              )}
             </>
-          ) : (
-            <dd className="num wide" title="Claude Code reports the window size after its next reply">
-              {fmtTokens(used)} used
-            </dd>
           )}
 
           {u?.fiveHourUsed != null && (
@@ -191,8 +204,12 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
             </>
           )}
 
-          <dt>Written</dt>
-          <dd className="num wide">{fmtTokens(s.written)} tokens</dd>
+          {!s.app && (
+            <>
+              <dt>Written</dt>
+              <dd className="num wide">{fmtTokens(s.written)} tokens</dd>
+            </>
+          )}
         </dl>
       ) : (
         <p className="quiet">
@@ -210,19 +227,32 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
       {u?.fiveHourResets && s && (
         <p className="quiet small">5-hour limit resets {fmtReset(u.fiveHourResets)}.</p>
       )}
-      {s && live?.connected && !u && !live.statuslineSeen && (
-        <p className="quiet small">Usage limits show up when you use Claude Code in a terminal.</p>
+      {s && !u && !live?.statuslineSeen && (
+        <p className="quiet small">Usage limits show up once Claude Code is installed and signed in.</p>
       )}
+      {s && u && oldSince && <p className="quiet small">Usage as of {fmtReset(u.asOfMs / 1000)}.</p>}
+      {s?.app && <p className="quiet small">Claude doesn't share context or token counts for this.</p>}
 
       {live && !live.connected && (
         <div className="connect">
           <p className="quiet">
-            {s && !s.hooked ? "These numbers come from the session log. Connect to see what Claude is doing live." : "Connect to see what Claude is doing live."}
+            {s?.app ? "Connect to follow Claude Code too." : s && !s.hooked ? "These numbers come from the session log. Connect to see what Claude is doing live." : "Connect to see what Claude is doing live."}
           </p>
           <button className="btn primary" onClick={onConnect}>
             Connect
           </button>
         </div>
+      )}
+
+      {s?.app && s.state === "waiting" && !overridden && (
+        <section className="ask live">
+          <p className="ask-title">Claude needs an answer from you</p>
+          <div className="actions">
+            <button className="btn primary" onClick={onOpenApp}>
+              Open Claude
+            </button>
+          </div>
+        </section>
       )}
 
       {approval && (
@@ -277,12 +307,17 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
 
       {s && (canQueue || queued.length > 0) && (
         <section className="next" key={s.id /* a session switch must not redirect typing */}>
-          <p className="next-title">Up next{s.project ? ` in ${s.project}` : ""}</p>
+          <p className="next-title">Up next{s.project && !s.app ? ` in ${s.project}` : ""}</p>
           {queued.length > 0 && (
             <ol>
               {queued.map((task, i) => (
                 <li key={`${i}:${task}`}>
                   <span title={task}>{task}</span>
+                  {s.app && !busy && (
+                    <button className="btn" title="Copies it and opens the Claude app" onClick={() => onCopy(i, task)}>
+                      Copy
+                    </button>
+                  )}
                   <button className="link" aria-label={`Remove: ${task}`} onClick={() => onUnqueue(i, task)}>
                     Remove
                   </button>
@@ -290,7 +325,13 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
               ))}
             </ol>
           )}
-          {!busy && <p className="quiet small">Claude is idle. This starts after its next reply.</p>}
+          {s.app ? (
+            <p className="quiet small">
+              {busy ? "Scuttle can't send this for you. When Claude is done, copy it from here." : "Claude is done. Press Copy, then paste it in the chat."}
+            </p>
+          ) : (
+            !busy && <p className="quiet small">Claude is idle. This starts after its next reply.</p>
+          )}
           {canQueue && queued.length < MAX_QUEUED && (
             <form
               onSubmit={(e) => {
@@ -301,7 +342,7 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
               <input
                 value={draft}
                 maxLength={MAX_TASK_CHARS}
-                placeholder="What should Claude do after this?"
+                placeholder={s.app ? "Your next message to Claude" : "What should Claude do after this?"}
                 aria-label="Next task"
                 onChange={(e) => onDraft(e.target.value)}
               />

@@ -24,7 +24,7 @@ const FAKE_APPROVAL: PendingApproval = { id: "fake", tool: "Bash", detail: "npm 
 const previewSession = (id: string, more: Partial<LiveSession>): LiveSession => ({
   id, project: id, state: "working", model: "Opus 5.5", effort: "medium",
   contextUsed: 163_000, contextMax: 200_000, written: 83_000, costUsd: null, pending: [],
-  activity: null, said: null, queued: [], hooked: true, updatedMs: 0, ...more,
+  activity: null, said: null, queued: [], hooked: true, app: false, updatedMs: 0, ...more,
 });
 const PREVIEW_SESSIONS = [
   previewSession("scuttle", { activity: "Editing HudCard.tsx", queued: ["Update the README with the new screenshots"] }),
@@ -35,6 +35,7 @@ const PREVIEW_SESSIONS = [
       detail: "git add -A && git commit -m \"Add the quiz page\"\nnpm run build -- --mode production --base /homework-helper/\nrm -rf old-build",
     }],
   }),
+  previewSession("Crab story with 12 legs", { app: true, state: "waiting", queued: ["Now make the crab a pirate"] }),
   previewSession("robot-arm", { state: "idle", said: "The gripper now closes at half speed, and all 12 tests pass." }),
 ];
 const PREVIEW_LIVE: LiveDto = {
@@ -47,7 +48,7 @@ const PREVIEW_LIVE: LiveDto = {
   statuslineSeen: true,
   fiveHourForecast: { runsOutAt: Date.now() / 1000 + 40 * 60, warn: true },
   sevenDayForecast: { runsOutAt: null, warn: false },
-  usage: { fiveHourUsed: 78, fiveHourResets: Date.now() / 1000 + 7200, sevenDayUsed: 61, sevenDayResets: Date.now() / 1000 + 3 * 86400 },
+  usage: { fiveHourUsed: 78, fiveHourResets: Date.now() / 1000 + 7200, sevenDayUsed: 61, sevenDayResets: Date.now() / 1000 + 3 * 86400, asOfMs: Date.now() },
 };
 
 /** Used until Rust answers, and in the browser preview so the card can be designed without it. */
@@ -183,6 +184,21 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [state]);
 
+  // A chat in the desktop app finished and you have a next message ready: show it.
+  const chat = sessions.find((s) => s.app);
+  const chatDone = chat?.state === "done" && chat.queued.length > 0;
+  useEffect(() => {
+    if (!IN_TAURI || !chatDone || !settings.autoPeek) return;
+    setWantOpen((open) => {
+      if (open) return true;
+      setShownId(chat!.id);
+      window.setTimeout(() => {
+        if (!document.hasFocus() && stateRef.current !== "waiting") setWantOpen(false);
+      }, WARNING_MS);
+      return true;
+    });
+  }, [chatDone, settings.autoPeek]);
+
   // Peek once per limit window when it's about to run out.
   const warned = useRef({ fiveHour: 0, sevenDay: 0 });
   const stateRef = useRef(state);
@@ -290,6 +306,17 @@ export default function App() {
     if (IN_TAURI) invoke("unqueue_task", { session: sessionId, index, task });
   };
 
+  const openApp = () => {
+    if (IN_TAURI) invoke("open_claude_app");
+  };
+
+  /** Regular chats can't be handed a message, so put it on the clipboard and open the app. */
+  const onCopy = async (index: number, task: string) => {
+    await navigator.clipboard.writeText(task);
+    onUnqueue(index, task);
+    openApp();
+  };
+
   const onConnect = async () => {
     if (!IN_TAURI) return;
     try {
@@ -342,6 +369,8 @@ export default function App() {
           onDraft={(text) => setDraft(sessionId, text)}
           onQueue={onQueue}
           onUnqueue={onUnqueue}
+          onCopy={onCopy}
+          onOpenApp={openApp}
           onDismissApproval={() => {
             if (fakeApproval) setFakeApproval(false);
             else if (ask) setHidden((h) => [...h.slice(-50), ask.id]);

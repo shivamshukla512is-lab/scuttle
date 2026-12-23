@@ -21,6 +21,8 @@ const FORGET_MS: u64 = 30 * 60 * 1000;
 const SLEEP_MS: u64 = 10 * 60 * 1000;
 /// Without hooks, a transcript written within this window counts as "working".
 const ACTIVE_MS: u64 = 4000;
+/// A busy Claude Code session outranks the desktop app if it was heard from this recently.
+const CODE_FIRST_MS: u64 = 2 * 60 * 1000;
 /// How long Scuttle holds a permission request for you before letting Claude Code ask instead.
 pub const APPROVAL_HOLD: Duration = Duration::from_secs(30);
 
@@ -77,6 +79,15 @@ pub struct LiveInner {
     seven_day: History,
     forecast_pushed_ms: u64,
     next_id: u64,
+}
+
+impl LiveInner {
+    fn set_usage(&mut self, u: Usage, now: u64) {
+        let now_s = (now / 1000) as i64;
+        self.five_hour.record(&FIVE_HOUR, now_s, u.five_hour_used, u.five_hour_resets);
+        self.seven_day.record(&SEVEN_DAY, now_s, u.seven_day_used, u.seven_day_resets);
+        self.usage = Some(Usage { as_of_ms: now, ..u });
+    }
 }
 
 /// What Scuttle remembers between restarts (in %APPDATA%\Scuttle\live-cache.json).
@@ -190,6 +201,7 @@ fn mtime_ms(p: &Path) -> Option<u64> {
 }
 
 /// The session the HUD should show: anything needing attention first, then the most recent.
+/// The desktop app only gets its turn when Claude Code isn't busy, since it has less to show.
 fn pick(inner: &LiveInner) -> Option<&Session> {
     let urgent = |s: &&Session| s.state == "waiting" || s.state == "error";
     inner
@@ -197,10 +209,31 @@ fn pick(inner: &LiveInner) -> Option<&Session> {
         .values()
         .filter(urgent)
         .max_by_key(|s| s.updated_ms)
+        .or_else(|| {
+            let recent = now_ms().saturating_sub(CODE_FIRST_MS);
+            let busy = |s: &&Session| {
+                !s.app && s.updated_ms > recent && (s.state == "thinking" || s.state == "working")
+            };
+            inner.sessions.values().filter(busy).max_by_key(|s| s.updated_ms)
+        })
         .or_else(|| inner.sessions.values().max_by_key(|s| s.updated_ms))
 }
 
 impl Live {
+    pub fn set_usage(&self, u: Usage, now: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.set_usage(u, now);
+        self.save_cache(&inner);
+    }
+
+    /// Claude is in use, and the limits we have are missing or old.
+    pub fn wants_usage(&self, now: u64, fresh_ms: u64, in_use_ms: u64) -> bool {
+        let inner = self.inner.lock().unwrap();
+        let age = |ms: u64| now.saturating_sub(ms);
+        inner.sessions.values().any(|s| s.state != "sleeping" && age(s.updated_ms) < in_use_ms)
+            && inner.usage.as_ref().is_none_or(|u| age(u.as_of_ms) >= fresh_ms)
+    }
+
     pub fn dto(&self) -> LiveDto {
         let inner = self.inner.lock().unwrap();
         let now_s = (now_ms() / 1000) as i64;
@@ -301,10 +334,7 @@ fn handle<C: Ctx>(ctx: &C, path: &str, body: &str) -> String {
             let usage = claude::apply_statusline(sess, &v);
             let model_max = sess.model.clone().zip(sess.context_max);
             if let Some(u) = usage {
-                let now_s = (now / 1000) as i64;
-                inner.five_hour.record(&FIVE_HOUR, now_s, u.five_hour_used, u.five_hour_resets);
-                inner.seven_day.record(&SEVEN_DAY, now_s, u.seven_day_used, u.seven_day_resets);
-                inner.usage = Some(u);
+                inner.set_usage(u, now);
             }
             if let Some((m, max)) = model_max {
                 inner.known_max.insert(m, max);
@@ -691,6 +721,39 @@ mod tests {
             assert!(t.elapsed() < Duration::from_secs(3), "request was never held");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn asks_for_usage_only_when_it_helps() {
+        let live = Live::new(PathBuf::from("/nonexistent"), None);
+        let now = 100_000_000;
+        assert!(!live.wants_usage(now, 1000, 6000), "Claude isn't in use");
+        let s = Session { updated_ms: now - 4000, ..Session::new("s1") };
+        live.inner.lock().unwrap().sessions.insert("s1".into(), s);
+        assert!(live.wants_usage(now, 1000, 6000));
+        live.set_usage(Usage { five_hour_used: Some(3.0), ..Usage::default() }, now);
+        assert_eq!(live.dto().usage.unwrap().as_of_ms, now);
+        assert!(!live.wants_usage(now + 500, 1000, 6000), "just asked");
+        assert!(live.wants_usage(now + 1000, 1000, 6000));
+        assert!(!live.wants_usage(now + 2000, 1000, 6000), "Claude went quiet");
+    }
+
+    #[test]
+    fn busy_claude_code_comes_before_the_desktop_app() {
+        let live = Live::new(PathBuf::from("/nonexistent"), None);
+        let now = now_ms();
+        let add = |id: &str, app: bool, state: &str, updated_ms: u64| {
+            let s = Session { app, state: state.into(), updated_ms, ..Session::new(id) };
+            live.inner.lock().unwrap().sessions.insert(id.into(), s);
+        };
+        add("app", true, "thinking", now);
+        add("code", false, "working", now - 5_000);
+        assert_eq!(live.dto().session.unwrap().id, "code");
+        add("code", false, "idle", now - 5_000);
+        assert_eq!(live.dto().session.unwrap().id, "app");
+        // Interrupted long ago and never said so
+        add("code", false, "working", now - CODE_FIRST_MS - 1);
+        assert_eq!(live.dto().session.unwrap().id, "app");
     }
 
     #[test]

@@ -56,6 +56,8 @@ pub struct Session {
     pub queued: Vec<String>,
     /// True once we've received a hook event (exact states). False = guessing from the transcript.
     pub hooked: bool,
+    /// This is the Claude desktop app (see desktop.rs), not a Claude Code session.
+    pub app: bool,
     /// Milliseconds since the Unix epoch of the last activity.
     pub updated_ms: u64,
 
@@ -77,7 +79,7 @@ pub struct Session {
     pub exact: bool,
 }
 
-/// Plan usage limits (account-wide), from the status line.
+/// Plan usage limits (account-wide), from the status line or usage.rs.
 #[derive(Debug, Clone, Serialize, serde::Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
@@ -85,6 +87,9 @@ pub struct Usage {
     pub five_hour_resets: Option<i64>,
     pub seven_day_used: Option<f64>,
     pub seven_day_resets: Option<i64>,
+    /// When Claude Code told us (ms since epoch).
+    #[serde(default)]
+    pub as_of_ms: u64,
 }
 
 impl Session {
@@ -438,6 +443,7 @@ pub fn apply_statusline(sess: &mut Session, v: &Value) -> Option<Usage> {
         five_hour_resets: i("/five_hour/resets_at"),
         seven_day_used: f("/seven_day/used_percentage"),
         seven_day_resets: i("/seven_day/resets_at"),
+        ..Usage::default()
     };
     (usage.five_hour_used.is_some() || usage.seven_day_used.is_some()).then_some(usage)
 }

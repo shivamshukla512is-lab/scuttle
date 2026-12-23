@@ -38,6 +38,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &MenuItem::with_id(app, "toggle-visible", if hidden { "Show crab" } else { "Hide crab" }, true, None::<&str>)?,
             &MenuItem::with_id(app, "reset", "Reset position", true, None::<&str>)?,
             &CheckMenuItem::with_id(app, "claude", "Connected to Claude Code", true, cfg.claude_connected, None::<&str>)?,
+            &CheckMenuItem::with_id(app, "follow-app", "Follow the Claude desktop app", true, cfg.follow_app, None::<&str>)?,
             &CheckMenuItem::with_id(app, "approvals", "Allow/Deny from Scuttle", true, cfg.approvals, None::<&str>)?,
             &CheckMenuItem::with_id(app, "autostart", "Start with Windows", true, app.autolaunch().is_enabled().unwrap_or(false), None::<&str>)?,
             &CheckMenuItem::with_id(app, "auto-peek", "Auto-peek on interruptions", true, cfg.auto_peek, None::<&str>)?,
@@ -96,6 +97,10 @@ fn on_menu(app: &AppHandle, id: &str) {
         "approvals" => {
             update_cfg(app, |c| c.approvals = !c.approvals);
             emit_settings(app);
+            refresh(app);
+        }
+        "follow-app" => {
+            update_cfg(app, |c| c.follow_app = !c.follow_app);
             refresh(app);
         }
         "autostart" => {
