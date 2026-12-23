@@ -53,6 +53,6 @@ async function until(f, ms = 8000) { const t = Date.now(); while (Date.now() - t
   } catch (e) { check("script finished", false, String(e).slice(0, 600)); }
   try { execSync(`taskkill /F /T /PID ${app.pid}`); } catch {}
   console.log(out.join("\n"));
-  console.log(`::notice title=e2e::${out.join("%0A").replace(/x{50,}/g, "xxx")}`);
+  console.log(`::notice title=e2e::${out.join(" @@ ").replace(/[\r\n%]+/g, " / ").replace(/x{50,}/g, "xxx")}`);
   process.exit(bad ? 1 : 0);
 })();
