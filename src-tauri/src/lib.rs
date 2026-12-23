@@ -9,6 +9,7 @@ mod platform;
 mod mascots;
 mod motion;
 mod tray;
+mod usage;
 
 use config::Config;
 use geometry::{place, perch, snap, Env, Rect};
@@ -245,6 +246,12 @@ fn unqueue_task(app: AppHandle, session: String, index: usize, task: String) -> 
     let ok = live::unqueue_task(app.state::<live::Live>().inner(), &session, index, &task);
     live::emit(&app);
     ok
+}
+
+/// Bring the Claude desktop app forward, so the user can paste the message Scuttle just copied.
+#[tauri::command]
+fn open_claude_app() {
+    desktop::bring_forward();
 }
 
 #[tauri::command]
@@ -546,6 +553,7 @@ pub fn run() {
             }
             live::start_poller(app.handle().clone());
             desktop::start(app.handle().clone());
+            usage::start(app.handle().clone());
 
             tray::build(app.handle())?;
 
@@ -570,6 +578,7 @@ pub fn run() {
             decide_approval,
             queue_task,
             unqueue_task,
+            open_claude_app,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Scuttle")

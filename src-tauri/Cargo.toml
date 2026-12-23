@@ -27,6 +27,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 tauri-plugin-dialog = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 tiny_http = "0.12"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tauri-plugin-autostart = "2"
 
 [target.'cfg(windows)'.dependencies]

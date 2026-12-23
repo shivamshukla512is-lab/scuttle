@@ -131,6 +131,8 @@ pub fn start(app: AppHandle) {
     });
 }
 
+pub use imp::bring_forward;
+
 #[cfg(windows)]
 mod imp {
     use super::{is_allow_button, is_deny_button, is_stop_button, is_working_heading, Glance};
@@ -148,7 +150,8 @@ mod imp {
         UIA_DocumentControlTypeId, UIA_NamePropertyId, UIA_ValueValuePropertyId,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible,
+        EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        SetForegroundWindow, ShowWindow, SW_RESTORE,
     };
 
     /// Reads the Claude app's buttons. Stays on the thread that made it.
@@ -180,10 +183,7 @@ mod imp {
         }
 
         pub fn look(&self) -> Glance {
-            let mut windows: Vec<HWND> = Vec::new();
-            unsafe {
-                let _ = EnumWindows(Some(collect), LPARAM(&mut windows as *mut Vec<HWND> as isize));
-            }
+            let windows = claude_windows();
             let mut g = Glance { open: !windows.is_empty(), ..Glance::default() };
             for w in windows {
                 // A window can close while we're looking at it.
@@ -213,6 +213,24 @@ mod imp {
                 }
             }
             Ok(())
+        }
+    }
+
+    fn claude_windows() -> Vec<HWND> {
+        let mut windows: Vec<HWND> = Vec::new();
+        unsafe {
+            let _ = EnumWindows(Some(collect), LPARAM(&mut windows as *mut Vec<HWND> as isize));
+        }
+        windows
+    }
+
+    pub fn bring_forward() {
+        let Some(&w) = claude_windows().first() else { return };
+        unsafe {
+            if IsIconic(w).as_bool() {
+                let _ = ShowWindow(w, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(w);
         }
     }
 
@@ -249,6 +267,8 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::Glance;
+
+    pub fn bring_forward() {}
 
     pub struct Eyes;
 
@@ -343,7 +363,7 @@ mod tests {
         let s = live.dto().session.unwrap();
         assert!(s.app);
         assert_eq!((s.project.as_str(), s.state.as_str(), s.updated_ms), ("the Claude app", "thinking", 2000));
-        assert!(!live::queue_task(&live, APP_SESSION, "write tests"), "a chat can't be handed a task");
+        assert!(live::queue_task(&live, APP_SESSION, "now make it rhyme"));
         assert!(forget(&live));
         assert!(live.dto().session.is_none());
     }

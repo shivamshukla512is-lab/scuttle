@@ -26,20 +26,23 @@ Click the crab to open it.
 
 - **How full things are.** Context, tokens written, and how much of your 5-hour and weekly limits you've used.
 - **When you'll run out.** At your recent pace, the card says roughly when you'll hit a limit, and pops up once when it's getting close. It's a guess, so don't plan your day around it.
-- **Allow or Deny.** If Claude wants to run something, you see the exact command and can answer from the card. After 30 seconds without a click, Claude Code asks you itself like it normally would. Scuttle never approves anything on its own.
+- **Every Claude you have running.** If you've got a few going, the card lists them with what each one is doing. Click one to see its details.
+- **Allow or Deny.** If Claude wants to run something, you see the whole command, however long, and can answer from the card. If several ask at once, you answer them one after another. After 30 seconds without a click, Claude Code asks you itself like it normally would. Scuttle never approves anything on its own.
 - **Up next.** Type the next task while Claude is still busy, and Scuttle hands it over when the current one finishes. You can line up five.
 
 ### If you use the Claude desktop app
 
-Sessions in the app's Code tab work like the ones in a terminal, minus the usage numbers.
+Sessions in the app's Code tab work like the ones in a terminal.
 
 Regular chats work differently, because the app doesn't tell other programs about them. Scuttle uses Windows' accessibility features, the ones screen readers rely on, to check whether Claude's Stop button is showing. If it is, Claude is still replying. If the app is asking permission for something, the crab waves you over, but you answer in the app. It only uses button names and the page's address, not your conversation, and nothing leaves your computer. To turn it off, untick **Follow the Claude desktop app** in the tray menu.
 
 There are some limits. The app has to be in English, and Scuttle can only see the chat you have open, so if you switch away mid-reply it won't know when that reply is done.
 
+You can still line up your next message while Claude is replying. Scuttle can't send it for you, so when the reply is done the card pops up with a **Copy** button that copies it and opens the Claude app.
+
 ### Usage
 
-Usage and limits only show up if you're on a Pro or Max plan and running Claude Code in a terminal.
+Usage and limits need a Pro or Max plan, and Claude Code installed and signed in. They cover regular chats too. If you're not using Claude Code in a terminal, Scuttle asks it for the numbers every few minutes with its `/usage` command, which doesn't use up any of your limit.
 
 ## Install
 

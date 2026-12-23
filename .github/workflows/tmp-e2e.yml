@@ -1,0 +1,21 @@
+name: tmp-e2e
+on:
+  push:
+    branches: [claude/project-thread-yhr3d7]
+jobs:
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: lts/*, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - run: npm ci
+      - run: node -e "const f='src-tauri/tauri.conf.json',fs=require('fs'),c=JSON.parse(fs.readFileSync(f));c.app.windows[0].additionalBrowserArgs='--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9333';fs.writeFileSync(f,JSON.stringify(c))"
+        shell: bash
+      - run: npm run tauri build -- --no-bundle
+      - run: npm i --no-save playwright-core
+      - run: node .tmp-e2e/run.cjs

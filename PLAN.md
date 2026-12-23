@@ -139,7 +139,7 @@ Claude Code's `statusLine` command receives documented JSON on stdin: `model.dis
 - It works in the CLI. **Whether the desktop app's Code tab runs status lines is unverified.** We test it in V2, and if it doesn't, the transcript numbers are used instead.
 
 ### 3d. Multiple sessions
-Each session is tracked separately. The HUD shows the **most recently active** session, with a small "2 sessions" chip to switch between them. A waiting or error state in *any* session takes priority for the crab's animation.
+Each session is tracked separately. The HUD shows the **most recently active** session, and lists the others so you can click one. While the card is open it stays on the session you were reading. A waiting or error state in *any* session takes priority for the crab's animation.
 
 ---
 

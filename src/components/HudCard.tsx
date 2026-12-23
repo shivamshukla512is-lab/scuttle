@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useState } from "react";
-import { MASCOT_STATES, type Forecast, type LiveDto, type MascotState, type PendingApproval } from "../types";
+import { MASCOT_STATES, type Forecast, type LiveDto, type LiveSession, type MascotState, type PendingApproval } from "../types";
 
 /** The card's first line, in plain words. */
 const HEADLINE: Record<MascotState, string> = {
@@ -20,13 +20,13 @@ function fmtTokens(n: number | null | undefined): string {
   return `${n}`;
 }
 
-/** "5:10 AM" for today, "Sun 5:00 AM" for later in the week. */
+/** "5:10 AM" for the next 12 hours, "Sun 5:00 AM" for later in the week. */
 function fmtReset(epochSec: number | null): string | null {
   if (!epochSec) return null;
   const d = new Date(epochSec * 1000);
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const sameDay = d.toDateString() === new Date().toDateString();
-  return sameDay ? time : `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
+  const soon = d.getTime() - Date.now() < 12 * 3600 * 1000;
+  return soon ? time : `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
 }
 
 /** A bar made of square blocks, on the same pixel grid as the crab. */
@@ -53,6 +53,9 @@ function forecastText(name: string, used: number | null | undefined, f: Forecast
 const MAX_QUEUED = 5;
 const MAX_TASK_CHARS = 4000;
 
+/** Usage older than this gets a time next to it. */
+const OLD_USAGE_MS = 10 * 60 * 1000;
+
 const toneFor = (pct: number) => (pct >= 90 ? "danger" : pct >= 75 ? "warn" : undefined);
 
 /** Seconds until Scuttle hands a held permission request back to Claude Code. */
@@ -66,12 +69,36 @@ function useCountdown(expiresMs: number | null | undefined): number | null {
   return expiresMs ? Math.max(0, Math.ceil((expiresMs - now) / 1000)) : null;
 }
 
+/** What a session is up to, in one line. */
+function describe(s: LiveSession): string {
+  const [p] = s.pending;
+  if (p) return p.tool === "Question" ? "Has a question for you" : `Wants to use ${p.tool}`;
+  if (s.state === "working" && s.activity) return s.activity;
+  return s.said ?? HEADLINE[s.state];
+}
+
+/** True once a request has been on screen long enough to be a deliberate choice, so a second
+ *  click meant for the last request can't answer the next one. */
+function useSettled(id: string | undefined): boolean {
+  const [settled, setSettled] = useState<string>();
+  useEffect(() => {
+    const t = window.setTimeout(() => setSettled(id), 600);
+    return () => window.clearTimeout(t);
+  }, [id]);
+  return settled === id;
+}
+
 interface Props {
   state: MascotState;
   live: LiveDto | null;
+  /** The session on the card. */
+  session: LiveSession | null;
+  onSelect: (id: string) => void;
   /** Debug buttons are overriding the real state. */
   overridden: boolean;
-  approval: PendingApproval | null;
+  approval: (PendingApproval & { project: string }) | null;
+  /** How many requests are waiting, this one included. */
+  waiting: number;
   debug: boolean;
   growUp: boolean;
   style: React.CSSProperties;
@@ -83,46 +110,53 @@ interface Props {
   onDraft: (text: string) => void;
   onQueue: () => void;
   onUnqueue: (index: number, task: string) => void;
+  /** Copy a lined-up message and open the Claude app to paste it. */
+  onCopy: (index: number, task: string) => void;
   onDebugState: (s: MascotState | null) => void;
   onDebugApproval: () => void;
 }
 
 export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
-  { state, live, overridden, approval, debug, growUp, style, onConnect, onDecide, onDismissApproval, draft, onDraft, onQueue, onUnqueue, onDebugState, onDebugApproval },
+  { state, live, session: s, onSelect, overridden, approval, waiting, debug, growUp, style, onConnect, onDecide, onDismissApproval, draft, onDraft, onQueue, onUnqueue, onCopy, onDebugState, onDebugApproval },
   ref,
 ) {
   const secondsLeft = useCountdown(approval?.approvalId ? approval.expiresMs : null);
   const canDecide = !!approval?.approvalId && secondsLeft !== 0;
 
-  const s = live?.session ?? null;
   const used = s?.contextUsed ?? null;
   const max = s?.contextMax ?? null;
   const ctxPct = Math.min(100, s?.contextPct ?? (used != null && max ? (used / max) * 100 : 0));
   const u = live?.usage ?? null;
-  const others = (live?.sessionCount ?? 0) - 1;
+  const settled = useSettled(approval?.id);
+  const sessions = live?.sessions ?? [];
+  const now = s && !overridden && !s.pending.length ? (s.state === "working" ? s.activity : s.said) : null;
 
   const forecasts = [
     { text: forecastText("5-hour", u?.fiveHourUsed, live?.fiveHourForecast), warn: live?.fiveHourForecast?.warn },
     { text: forecastText("weekly", u?.sevenDayUsed, live?.sevenDayForecast), warn: live?.sevenDayForecast?.warn },
   ].filter((f) => f.text);
 
+  const oldSince = !!u?.asOfMs && Date.now() - u.asOfMs > OLD_USAGE_MS;
+
   const queued = s?.queued ?? [];
   const busy = s?.state === "thinking" || s?.state === "working" || s?.state === "waiting";
   // Only offered while Claude is busy: a task can only be handed over when it finishes something.
-  const canQueue = !!live?.connected && !!s?.hooked && busy;
+  // The desktop app can't be handed anything, so there we keep your next message ready to paste.
+  const canQueue = busy && (!!s?.app || (!!live?.connected && !!s?.hooked));
 
-  const headline = HEADLINE[state] + (s?.project ? ` in ${s.project}` : "");
+  const mood = overridden || !s ? state : s.state;
+  const headline = HEADLINE[mood] + (s?.project ? ` in ${s.project}` : "");
   const modelLine = s?.model ? `${s.model}${s.effort ? `, ${s.effort} effort` : ""}` : null;
 
   return (
     <div ref={ref} className={`card ${growUp ? "from-below" : "from-above"}`} style={style}>
       <header className="head">
-        <i className={`mark state-${state}`} aria-hidden />
+        <i className={`mark state-${mood}`} aria-hidden />
         <h1>{headline}</h1>
         {overridden && <span className="aside">preview</span>}
-        {!overridden && others > 0 && <span className="aside">+{others} more</span>}
       </header>
       {modelLine && <p className="sub">{modelLine}</p>}
+      {now && <p className="now" title={now}>{now}</p>}
 
       {s ? (
         <dl className="rows">
@@ -192,9 +226,11 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
       {u?.fiveHourResets && s && (
         <p className="quiet small">5-hour limit resets {fmtReset(u.fiveHourResets)}.</p>
       )}
-      {s && !s.app && live?.connected && !u && !live.statuslineSeen && (
-        <p className="quiet small">Usage limits show up when you use Claude Code in a terminal.</p>
+      {s && !u && !live?.statuslineSeen && (
+        <p className="quiet small">Usage limits show up once Claude Code is installed and signed in.</p>
       )}
+      {s && u && oldSince && <p className="quiet small">Usage as of {fmtReset(u.asOfMs / 1000)}.</p>}
+      {s?.app && <p className="quiet small">Claude doesn't share context or token counts for this.</p>}
 
       {live && !live.connected && (
         <div className="connect">
@@ -215,21 +251,23 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
         <section className={`ask${canDecide ? " live" : ""}`}>
           <p className="ask-title">
             {approval.tool === "Question" ? "Claude has a question" : `Claude wants to use ${approval.tool}`}
+            {approval.project && sessions.length > 1 && ` in ${approval.project}`}
+            {waiting > 1 && <span className="aside">1 of {waiting}</span>}
           </p>
           {approval.detail &&
             (approval.tool === "Question" ? (
               <p className="question">{approval.detail}</p>
             ) : (
-              <code className="cmd" title={approval.detail}>
+              <code key={approval.id} className="cmd" tabIndex={0}>
                 {approval.detail}
               </code>
             ))}
           {canDecide ? (
             <div className="actions">
-              <button className="btn primary" onClick={() => onDecide(approval.approvalId!, "allow")}>
+              <button className="btn primary" disabled={!settled} onClick={() => onDecide(approval.approvalId!, "allow")}>
                 Allow
               </button>
-              <button className="btn" onClick={() => onDecide(approval.approvalId!, "deny")}>
+              <button className="btn" disabled={!settled} onClick={() => onDecide(approval.approvalId!, "deny")}>
                 Deny
               </button>
               <button className="link" title="Let Claude Code ask you itself" onClick={() => onDecide(approval.approvalId!, "ask")}>
@@ -247,6 +285,18 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
         </section>
       )}
 
+      {s && sessions.length > 1 && (
+        <section className="sessions" aria-label="Claude sessions">
+          {sessions.map((o) => (
+            <button key={o.id} aria-pressed={o.id === s.id} title={describe(o)} onClick={() => onSelect(o.id)}>
+              <i className={`mark state-${o.state}`} aria-hidden />
+              <b>{o.project || "Claude"}</b>
+              <span>{describe(o)}</span>
+            </button>
+          ))}
+        </section>
+      )}
+
       {s && (canQueue || queued.length > 0) && (
         <section className="next" key={s.id /* a session switch must not redirect typing */}>
           <p className="next-title">Up next{s.project ? ` in ${s.project}` : ""}</p>
@@ -255,6 +305,11 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
               {queued.map((task, i) => (
                 <li key={`${i}:${task}`}>
                   <span title={task}>{task}</span>
+                  {s.app && !busy && (
+                    <button className="link" title="Copies it and opens the Claude app" onClick={() => onCopy(i, task)}>
+                      Copy
+                    </button>
+                  )}
                   <button className="link" aria-label={`Remove: ${task}`} onClick={() => onUnqueue(i, task)}>
                     Remove
                   </button>
@@ -262,7 +317,13 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
               ))}
             </ol>
           )}
-          {!busy && <p className="quiet small">Claude is idle. This starts after its next reply.</p>}
+          {s.app ? (
+            <p className="quiet small">
+              {busy ? "When Claude is done, copy it from here and paste it in." : "Claude is done. Copy this, then paste it in the chat."}
+            </p>
+          ) : (
+            !busy && <p className="quiet small">Claude is idle. This starts after its next reply.</p>
+          )}
           {canQueue && queued.length < MAX_QUEUED && (
             <form
               onSubmit={(e) => {
@@ -273,7 +334,7 @@ export const HudCard = forwardRef<HTMLDivElement, Props>(function HudCard(
               <input
                 value={draft}
                 maxLength={MAX_TASK_CHARS}
-                placeholder="What should Claude do after this?"
+                placeholder={s.app ? "Your next message to Claude" : "What should Claude do after this?"}
                 aria-label="Next task"
                 onChange={(e) => onDraft(e.target.value)}
               />
