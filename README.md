@@ -39,7 +39,7 @@ Then right-click the crab in your system tray and pick **Connected to Claude Cod
 
 > **The download is a bit behind.** The latest release is still v0.1.0, which has the old crab and doesn't have the limit forecast or Up next. Until there's a new release, you'll need to [build it yourself](#build-it-yourself) to get those.
 
-Windows will probably say it "protected your PC". That's because the app isn't code-signed, which costs money. Click **More info**, then **Run anyway**. All the code is here if you want to read it first.
+Windows will probably say it "protected your PC". That's because the app isn't code-signed, which costs money. Click **More info**, then **Run anyway**. Some antivirus apps don't like new unsigned programs either. Trend Micro, for example, blocked a fresh build of Scuttle until we clicked **Open File** in its popup. All the code is here if you want to read it first.
 
 ### What connecting changes
 
